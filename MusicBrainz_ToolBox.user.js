@@ -21764,6 +21764,41 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         return;
     }
 
+    // Release page: mark wrong links at once. Red: by name. Orange: by length.
+    if (release) {
+        fetch(`/ws/2/release/${release[1]}?inc=recordings&fmt=json`, { credentials: 'same-origin' })
+            .then(response => response.ok ? response.json() : null)
+            .then(data => {
+                const tracks = new Map((data?.media || []).flatMap(medium => medium.tracks || [])
+                    .filter(track => track.recording).map(track => [track.id, track]));
+                const mark = () => {
+                    for (const anchor of document.querySelectorAll('table.tbl a[href*="/track/"]')) {
+                        const track = tracks.get(anchor.getAttribute('href').match(/[0-9a-f-]{36}/)?.[0]);
+                        const row = anchor.closest('tr');
+                        if (!track || row.dataset.mbtbLinkChecked) continue;
+                        row.dataset.mbtbLinkChecked = '1';
+                        const marked = [];
+                        if (norm(track.title) !== norm(track.recording.title)) {
+                            marked.push([row.cells[1], 'rgba(255, 90, 90, 0.35)']);
+                        }
+                        if (gap(track.length, track.recording.length) >= 8000) {
+                            marked.push([row.cells[row.cells.length - 1], 'rgba(255, 170, 0, 0.4)']);
+                        }
+                        for (const [cell, color] of marked) {
+                            cell.style.backgroundColor = color;
+                            cell.title = `Possibly wrong recording link: “${track.recording.title}” ` +
+                                `(${Math.round((track.recording.length || 0) / 1000)} s)`;
+                        }
+                    }
+                };
+                mark();
+                // Collapsed mediums load their rows later.
+                new MutationObserver(mark).observe(document.querySelector('#content') || document.body,
+                    { childList: true, subtree: true });
+            })
+            .catch(error => console.warn('[MusicBrainz ToolBox] wrong-link highlight failed', error));
+    }
+
     const artistPage = /^\/artist\/[0-9a-f-]{36}\/recordings\/?$/.test(location.pathname);
     const single = location.pathname.match(/^\/recording\/([0-9a-f-]{36})\/?$/)?.[1];
     if (!artistPage && !release && !single) return;
@@ -21791,7 +21826,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             .replace(/[([](?:feat|ft)\b[^)\]]*[)\]]/g, '');
         return plain.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
     };
-    const gap = (a, b) => a && b ? Math.abs(a - b) : 0;
+    // Whole seconds, as the pages show them.
+    const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
     const wrong = track => norm(track.title) !== norm(track.recording.title) ||
         gap(track.length, track.recording.length) >= 8000;
 
