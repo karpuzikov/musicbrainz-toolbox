@@ -2,7 +2,7 @@
 
 A Tampermonkey userscript that bundles editing tools for MusicBrainz. Under construction.
 
-[![Install](https://img.shields.io/badge/Install-.user.js-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js)
+[![Install](https://img.shields.io/badge/Install-.user.js-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/musicbrainz-toolbox/main/MusicBrainz_ToolBox.user.js)
 
 Needs [Tampermonkey](https://www.tampermonkey.net/). Updates install through it.
 
@@ -35,4 +35,4 @@ Needs [Tampermonkey](https://www.tampermonkey.net/). Updates install through it.
 
 ## Feedback
 
-[Open an issue](https://github.com/karpuzikov/userscripts/issues).
+[Open an issue](https://github.com/karpuzikov/musicbrainz-toolbox/issues).
