@@ -21726,10 +21726,15 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const current = JSON.parse(await read(`/ws/js/entity/${data.entity.gid || data.entity.id}`) || 'null');
         if (current?.entityType !== 'recording') return false;
         const wanted = data.new;
+        // The edit added or removed artists and the recording already has
+        // exactly those: only the join phrases differ, so it is not offered.
+        const ids = names => (names || []).map(name => name.artist?.id).join();
+        const artistsDone = names => ids(names) !== ids(data.old.artist_credit?.names) &&
+            ids(names) === ids(current.artistCredit?.names);
         return ('name' in wanted && wanted.name !== current.name) ||
             ('comment' in wanted && (wanted.comment || '') !== (current.comment || '')) ||
             ('length' in wanted && seconds(wanted.length) !== seconds(current.length)) ||
-            ('artist_credit' in wanted &&
+            ('artist_credit' in wanted && !artistsDone(wanted.artist_credit.names) &&
                 credit(wanted.artist_credit.names) !== credit(current.artistCredit?.names));
     }
 
