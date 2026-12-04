@@ -29,6 +29,7 @@ Needs [Tampermonkey](https://www.tampermonkey.net/). Updates install through it.
 - Bulk removal of external links and cover art
 
 **Repeat edit**
+- "My data > Repeatable edits" lists your failed or cancelled edits that would still change something
 - Reapplies a failed or cancelled "Edit recording" or "Edit medium" edit
 - Keeps recordings linked and follows merged artists
 - Nothing is submitted until you review and submit it
