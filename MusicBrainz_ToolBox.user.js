@@ -21803,7 +21803,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     }
 
     // wrongTracks: [{release, medium, track}] sharing one cell.
-    async function report(cell, wrongTracks) {
+    async function report(cell, wrongTracks, brief) {
         const box = document.createElement('small');
         box.className = 'mbtb-wrong-recording';
         const releases = new Map();
@@ -21811,7 +21811,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             const { track } = item;
             const match = await suggest(track);
             const label = `${item.medium}.${track.position}`;
-            box.append(' ⚠ ', link(`/track/${track.id}`, `${item.release.title} ${label}`),
+            if (brief) box.append(' ⚠');
+            else box.append(' ⚠ ', link(`/track/${track.id}`, `${item.release.title} ${label}`),
                 `: “${track.title}” (${clock(track.length)}) is not “${track.recording.title}” (${clock(track.recording.length)})`);
             if (!match) {
                 box.append(', no fitting recording found;');
@@ -21835,7 +21836,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             const row = document.querySelector(`a[href$="/track/${item.track.id}"]`)?.closest('tr');
             // Releases on other pages of the list are reported next to the heading.
             const cell = row ? row.querySelector('td:nth-child(2)') : status.parentNode;
-            for (const [gid, fixes] of await report(cell, [item])) {
+            for (const [gid, fixes] of await report(cell, [item], Boolean(row))) {
                 all.set(gid, [...(all.get(gid) || []), ...fixes]);
             }
         }
