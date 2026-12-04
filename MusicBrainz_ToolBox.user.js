@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.81
+// @version      1.0.82
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21727,8 +21727,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         if (current?.entityType !== 'recording') return false;
         const wanted = data.new;
         // The edit added or removed artists and the recording already has
-        // exactly those: only the join phrases differ, so it is not offered.
-        const ids = names => (names || []).map(name => name.artist?.id).join();
+        // exactly those (maybe ordered or joined differently), so it is not offered.
+        const ids = names => (names || []).map(name => name.artist?.id).sort().join();
         const artistsDone = names => ids(names) !== ids(data.old.artist_credit?.names) &&
             ids(names) === ids(current.artistCredit?.names);
         return ('name' in wanted && wanted.name !== current.name) ||
