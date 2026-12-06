@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.107
+// @version      1.0.108
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -35,6 +35,7 @@
 // @connect      music.youtube.com
 // @connect      www.metal-archives.com
 // @connect      www.deezer.com
+// @connect      api.deezer.com
 // @connect      deezer.com
 // @connect      www.qobuz.com
 // @connect      qobuz.com

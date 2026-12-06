@@ -217,3 +217,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.106: "mix" and "remix" (and "rmx") are treated as the same word.
 
 - 1.0.107: header search boxes stay on the account menu row and shrink instead of wrapping.
+
+- 1.0.108: release pages with a Deezer link get a sidebar "Import Deezer ISRCs" button (replaces MagicISRC, which broke on a MusicBrainz CORS error at /oauth2/userinfo). First click previews, second click submits one recording edit per track using the editor's session and the recording edit form. Deezer data via GM_xmlhttpRequest to api.deezer.com. Verified: Deezer API returns isrc/disk_number/track_position; form body rebuild checked against a real edit page (not POSTed). NOT RUN: real submit and in-Tampermonkey UI check.

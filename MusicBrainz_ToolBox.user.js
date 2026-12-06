@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.107
+// @version      1.0.108
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -35,6 +35,7 @@
 // @connect      music.youtube.com
 // @connect      www.metal-archives.com
 // @connect      www.deezer.com
+// @connect      api.deezer.com
 // @connect      deezer.com
 // @connect      www.qobuz.com
 // @connect      qobuz.com
@@ -22467,5 +22468,161 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         status.textContent = `${found} repeatable of ${checked} checked.` +
             (failed ? ` ${failed} could not be checked; reload to retry.` : '');
     })().catch(error => { status.textContent = 'Repeatable edits: ' + error.message; });
+})();
+// Deezer ISRC import: on a release page that links to Deezer, adds the ISRCs
+// Deezer lists for each track to the matching recordings. Replaces the MagicISRC
+// website. It submits the same "Edit recording" form as the site, with your
+// own session, one edit per recording. Nothing is submitted before the second click.
+(() => {
+    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})\/?$/i)?.[1];
+    if (!release) return;
+    const deezerLink = [...document.querySelectorAll('#sidebar a[href*="deezer.com"], .external_links a[href*="deezer.com"]')]
+        .map(a => a.href.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i))
+        .find(Boolean);
+    if (!deezerLink) return;
+    const albumId = deezerLink[1];
+    const albumUrl = `https://www.deezer.com/album/${albumId}`;
+    const sidebar = document.querySelector('#sidebar');
+    if (!sidebar) return;
+
+    const button = document.createElement('a');
+    button.className = 'styled-button listenbrainz-button';
+    button.href = '#';
+    button.textContent = '🎵 Import Deezer ISRCs';
+    const status = document.createElement('small');
+    status.setAttribute('role', 'status');
+    const listen = sidebar.querySelector('a.listenbrainz-button');
+    if (listen) listen.after(button, status);
+    else sidebar.prepend(button, status);
+
+    const gm = url => new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'GET', url, responseType: 'json',
+        onload: r => r.status === 200 ? resolve(r.response) : reject(new Error(`Deezer HTTP ${r.status}`)),
+        onerror: () => reject(new Error('Deezer request failed')),
+    }));
+
+    // Edit form of a recording, rebuilt from the page the site itself serves.
+    async function submitIsrcs(gid, isrcs, note) {
+        const url = `/recording/${gid}/edit`;
+        const html = await (await fetch(url, { credentials: 'same-origin' })).text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const form = [...doc.forms].find(f => (f.getAttribute('method') || '').toLowerCase() === 'post' && f.querySelector('[name$=".name"]'));
+        if (!form) throw new Error('edit form not found (not logged in?)');
+        const body = new URLSearchParams();
+        let isrcCount = 0;
+        for (const el of form.elements) {
+            if (!el.name || el.disabled || el.type === 'submit' || el.type === 'button') continue;
+            if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
+            if (/\.isrcs\.\d+$/.test(el.name)) isrcCount++;
+            if (/\.edit_note$/.test(el.name)) continue;
+            body.append(el.name, el.value);
+        }
+        // The artist credit inputs are drawn by the page's scripts, so read
+        // them from the data the page embeds.
+        const marker = '"artist_credit":{"names":';
+        const at = html.indexOf(marker);
+        if (at < 0) throw new Error('artist credit not found');
+        const start = html.indexOf('[', at);
+        let depth = 0, end = start;
+        for (let inString = false, i = start; i < html.length; i++) {
+            const c = html[i];
+            if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; }
+            else if (c === '"') inString = true;
+            else if (c === '[' || c === '{') depth++;
+            else if (c === ']' || c === '}') { if (--depth === 0) { end = i + 1; break; } }
+        }
+        const prefix = form.querySelector('[name$=".name"]').name.replace(/\.name$/, '');
+        JSON.parse(html.slice(start, end)).forEach((credit, i) => {
+            const base = `${prefix}.artist_credit.names.${i}`;
+            body.append(`${base}.name`, credit.name);
+            body.append(`${base}.join_phrase`, credit.joinPhrase ?? '');
+            body.append(`${base}.artist.name`, credit.artist.name);
+            body.append(`${base}.artist.id`, credit.artist.id);
+        });
+        isrcs.forEach((isrc, i) => body.append(`${prefix}.isrcs.${isrcCount + i}`, isrc));
+        body.append(`${prefix}.edit_note`, mbtbNote('', note, SCRIPT));
+        const response = await fetch(url, {
+            method: 'POST', credentials: 'same-origin', body,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        if (!response.ok || /\/edit\/?$/.test(new URL(response.url).pathname)) {
+            throw new Error('MusicBrainz did not accept the edit');
+        }
+    }
+
+    let plan = null;
+    let busy = false;
+    async function prepare() {
+        status.textContent = 'Reading Deezer and MusicBrainz...';
+        const [deezer, mb] = await Promise.all([
+            gm(`https://api.deezer.com/album/${albumId}/tracks?limit=500`),
+            fetch(`/ws/2/release/${release}?inc=recordings+isrcs&fmt=json`).then(r => {
+                if (!r.ok) throw new Error(`MusicBrainz HTTP ${r.status}`);
+                return r.json();
+            }),
+        ]);
+        const byPosition = new Map((deezer.data || []).filter(t => t.isrc)
+            .map(t => [`${t.disk_number || 1}-${t.track_position}`, t]));
+        const found = new Map();
+        const skipped = [];
+        (mb.media || []).forEach((medium, mediumIndex) => (medium.tracks || []).forEach(track => {
+            const dz = byPosition.get(`${medium.position || mediumIndex + 1}-${track.position}`);
+            const recording = track.recording;
+            if (!dz || !recording) { skipped.push(track.title); return; }
+            const isrc = dz.isrc.toUpperCase();
+            if ((recording.isrcs || []).includes(isrc)) return;
+            const entry = found.get(recording.id) || { title: track.title, isrcs: [] };
+            if (!entry.isrcs.includes(isrc)) entry.isrcs.push(isrc);
+            found.set(recording.id, entry);
+        }));
+        return { found, skipped };
+    }
+
+    button.addEventListener('click', async event => {
+        event.preventDefault();
+        if (busy) return;
+        busy = true;
+        try {
+            if (!plan) {
+                plan = await prepare();
+                if (!plan.found.size) {
+                    status.textContent = 'No new ISRCs on Deezer.' +
+                        (plan.skipped.length ? ` Unmatched: ${plan.skipped.join('; ')}.` : '');
+                    plan = null;
+                } else {
+                    const lines = [...plan.found.values()].map(e => `${e.title}: ${e.isrcs.join(', ')}`);
+                    status.textContent = lines.join('\n') +
+                        (plan.skipped.length ? `\nUnmatched: ${plan.skipped.join('; ')}` : '');
+                    status.style.whiteSpace = 'pre-line';
+                    button.textContent = `✅ Submit ${plan.found.size} edits`;
+                }
+                return;
+            }
+            const note = `Import ISRCs from ${albumUrl} to ${location.origin}/release/${release}`;
+            let done = 0;
+            const failed = [];
+            for (const [gid, entry] of plan.found) {
+                status.textContent = `Submitting ${done + failed.length + 1}/${plan.found.size}...`;
+                try {
+                    await submitIsrcs(gid, entry.isrcs, note);
+                    done++;
+                } catch (error) {
+                    failed.push(`${entry.title} (${error.message})`);
+                }
+            }
+            status.textContent = `${done} ISRC edit(s) submitted.` +
+                (failed.length ? `\nFailed: ${failed.join('; ')}` : '');
+            button.textContent = '🎵 Import Deezer ISRCs';
+            plan = null;
+        } catch (error) {
+            status.textContent = `ISRC import: ${error.message}`;
+            plan = null;
+            button.textContent = '🎵 Import Deezer ISRCs';
+        } finally {
+            busy = false;
+        }
+    });
 })();
 })();
