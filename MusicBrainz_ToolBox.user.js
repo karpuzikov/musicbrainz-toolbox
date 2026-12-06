@@ -1327,14 +1327,33 @@ function mbtbNote(current, what, url) {
                 display: flex;
                 flex: 0 1 auto;
                 min-width: 0;
+                height: 25px;
+                margin-top: 5px !important;
             }
 
-            .search-container.mb-quick-release-search-enabled #headerid-query {
+            /* MusicBrainz positions these absolutely; they could not shrink. */
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > :is(input:not([type="hidden"]), select, button) {
+                position: static !important;
+                float: none !important;
+                height: 25px;
+                margin: 0 0 0 -1px !important;
+            }
+
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > #headerid-query {
                 flex: 1 1 140px;
                 width: 140px;
                 min-width: 40px;
             }
-    
+
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > select {
+                flex: 0 1 116px;
+                min-width: 50px;
+            }
+
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > button {
+                flex: 0 0 30px;
+            }
+
             #${GROUP_ID} {
                 display: flex;
                 align-items: flex-start;
