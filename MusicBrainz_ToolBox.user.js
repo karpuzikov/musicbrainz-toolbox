@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.109
+// @version      1.0.110
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21890,6 +21890,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const a = norm(first);
         const b = norm(second);
         if (a === b) return true;
+        // Censored words: each * stands for one letter ("F**k" / "Fuck").
+        for (const [masked, plain] of [[first, second], [second, first]]) {
+            if (!String(masked).includes('*')) continue;
+            // norm() leaves only letters and digits, so nothing needs escaping.
+            const pattern = norm(String(masked).replace(/\*/g, 'ǂ')).replace(/ǂ/g, '.');
+            if (new RegExp(`^${pattern}$`, 'u').test(norm(plain))) return true;
+        }
         // Two letters swapping places ("Ana di far" / "Ana fi dar").
         if (a.length === b.length && a.length >= 6) {
             const at = [...a].flatMap((letter, index) => letter === b[index] ? [] : [index]);
