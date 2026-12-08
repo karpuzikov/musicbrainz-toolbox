@@ -244,3 +244,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.129: Relationships column audit fixes: one MusicBrainz icon per relationship type (title lists all targets), site icons from MusicBrainz own favicon classes by host (Genius, Musik-Sammler, Offizielle Charts...), MusicBrainz generic no-favicon instead of the arrow box, fixed 20px grid columns.
 - 1.0.130/1.0.131: No edit pencil after label or area (country) links (1.0.130 missed the pattern change).
 - 1.0.132: No edit pencils in Relationships sections (table.details, #...-relationships).
+- 1.0.133: mb. MASS MERGE RECORDINGS (jesus2099, div#MMR2099userjs120382, inserted before h2.collections) was swept into the moved Editing section and took a full row: now hidden except on release pages, shown there as one inline link under the title and opened as a dropdown. Panels in the title line (ISRC, MMR) open as dropdowns; other scripts' boxes there stay inline-block.
