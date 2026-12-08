@@ -245,3 +245,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.130/1.0.131: No edit pencil after label or area (country) links (1.0.130 missed the pattern change).
 - 1.0.132: No edit pencils in Relationships sections (table.details, #...-relationships).
 - 1.0.133: mb. MASS MERGE RECORDINGS (jesus2099, div#MMR2099userjs120382, inserted before h2.collections) was swept into the moved Editing section and took a full row: now hidden except on release pages, shown there as one inline link under the title and opened as a dropdown. Panels in the title line (ISRC, MMR) open as dropdowns; other scripts' boxes there stay inline-block.
+- 1.0.134: Proposed connections: an EP is proposed only if it shares all but at most 2 of its tracks with the album (best-matching EP release; track counts from recording search, now used for all lookups). Singles unchanged.
