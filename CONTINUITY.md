@@ -243,3 +243,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.128: No edit pencil after artist links.
 - 1.0.129: Relationships column audit fixes: one MusicBrainz icon per relationship type (title lists all targets), site icons from MusicBrainz own favicon classes by host (Genius, Musik-Sammler, Offizielle Charts...), MusicBrainz generic no-favicon instead of the arrow box, fixed 20px grid columns.
 - 1.0.130/1.0.131: No edit pencil after label or area (country) links (1.0.130 missed the pattern change).
+- 1.0.132: No edit pencils in Relationships sections (table.details, #...-relationships).
