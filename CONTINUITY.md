@@ -242,4 +242,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.127: Page layout settings in the userscript menu (☑/☐, reload on click). Right-sidebar sections can each be hidden (default: all); Buttons, Editing and Subscriptions move inline under the title; an empty sidebar is hidden so the main table is full width. MusicBrainz pencil icon (.edit-item) after every entity link opens its edit page. Relationships column: duplicate links (same album id across slug/storefront/link type) shown once, at most 4 logos per line.
 - 1.0.128: No edit pencil after artist links.
 - 1.0.129: Relationships column audit fixes: one MusicBrainz icon per relationship type (title lists all targets), site icons from MusicBrainz own favicon classes by host (Genius, Musik-Sammler, Offizielle Charts...), MusicBrainz generic no-favicon instead of the arrow box, fixed 20px grid columns.
-- 1.0.130: No edit pencil after label or area (country) links.
+- 1.0.130/1.0.131: No edit pencil after label or area (country) links (1.0.130 missed the pattern change).
