@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.144
+// @version      1.0.145
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24931,6 +24931,13 @@ const mbtbTicks = (() => {
     }
     function fill(recording, field, values) {
         for (const pair of cells.get(recording) || []) {
+            if (field === 'd') {
+                // The recording's disambiguation, which the tracklist itself does not show.
+                if (values[0] && !pair.title?.querySelector('.mbtb-comment')) {
+                    pair.title?.append(' ', mbtbEl('span', { className: 'comment mbtb-comment' }, `(${values[0]})`));
+                }
+                continue;
+            }
             const cell = field === 'i' ? pair.isrc : pair.acoustid;
             cell.replaceChildren();
             if (field === 'i') {
@@ -24947,13 +24954,17 @@ const mbtbTicks = (() => {
     let releaseIsrcs = null; // one request per page view at most
     async function loadIsrcs() {
         releaseIsrcs ||= mbtbWs(`release/${MBTB_RELEASE_ID}?inc=recordings+isrcs`).then(data => {
-            const updates = {};
+            const updates = {}, comments = {};
             for (const medium of data.media || []) {
                 for (const track of [...(medium.pregap ? [medium.pregap] : []), ...(medium.tracks || []), ...(medium['data-tracks'] || [])]) {
-                    if (track.recording) updates[track.recording.id] = track.recording.isrcs || [];
+                    if (!track.recording) continue;
+                    updates[track.recording.id] = track.recording.isrcs || [];
+                    comments[track.recording.id] = [track.recording.disambiguation || ''];
                 }
             }
             mbtbRecCache.put(updates, 'i');
+            mbtbRecCache.put(comments, 'd');
+            for (const id of Object.keys(comments)) fill(id, 'd', comments[id]);
             return updates;
         });
         const updates = await releaseIsrcs;
@@ -24998,14 +25009,17 @@ const mbtbTicks = (() => {
     const cache = mbtbRecCache.all();
     mbtbEachTrackRow(({ row, recording }) => {
         prepareTable(row.closest('table'));
-        const pair = { isrc: mbtbEl('td', { className: 'mbtb-isrc c' }), acoustid: mbtbEl('td', { className: 'mbtb-acoustid c' }) };
+        const pair = { isrc: mbtbEl('td', { className: 'mbtb-isrc c' }), acoustid: mbtbEl('td', { className: 'mbtb-acoustid c' }),
+            title: row.querySelector(':scope > td.title') };
         row.lastElementChild.before(pair.isrc, pair.acoustid);
         if (!cells.has(recording)) cells.set(recording, []);
         cells.get(recording).push(pair);
         for (const field of ['i', 'a']) {
-            if (mbtbRecCache.fresh(cache[recording], field)) fill(recording, field, cache[recording][field]);
+            const stale = field === 'i' && !mbtbRecCache.fresh(cache[recording], 'd');
+            if (mbtbRecCache.fresh(cache[recording], field) && !stale) fill(recording, field, cache[recording][field]);
             else { (field === 'i' ? pair.isrc : pair.acoustid).textContent = '…'; pending[field].add(recording); }
         }
+        if (mbtbRecCache.fresh(cache[recording], 'd')) fill(recording, 'd', cache[recording].d);
         if (pending.i.size || pending.a.size) schedule();
     });
 })();
