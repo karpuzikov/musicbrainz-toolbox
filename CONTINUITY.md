@@ -409,3 +409,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-12 - v1.0.208 Fix mixed letters reads open edits - Under construction ⚠️
 - A title an open edit already fixes is not offered again (release page link, recording/artist lists, own-name link, edit form and release editor buttons). Lists say "N already in open edits".
 - Checked on recording 76d09d3f: all 3 items pending, and listed again with open edits faked empty. NOT RUN: editor and form buttons, artist recordings page, real Tampermonkey.
+
+## 2026-12-12 - v1.0.209 settings on the preferences page - Under construction ⚠️
+- The Tampermonkey menu has one entry, "Settings", opening /account/preferences#mbtb-settings; the "ToolBox" section there has every former menu option (sidebar ones in two columns) and saves on tick.
+- Checked on a local copy of the form: 38 boxes, one menu entry, a tick saves the right key. NOT RUN: the real preferences page (test loader blocked there), real Tampermonkey.
