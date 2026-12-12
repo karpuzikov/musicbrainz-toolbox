@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.186
+// @version      1.0.197
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -310,21 +310,21 @@ const mbtbUi = (() => {
         });
         return list;
     }
-    // MusicBrainz's own list of page actions: the sidebar's "Editing" links, or
-    // under "Raw edit data for this edit" on an edit page.
+    // The script's own sidebar section, so its functions are never mistaken for
+    // MusicBrainz's: a "ToolBox" heading after the "Editing" links, or at the
+    // end of the sidebar (edit pages).
     function sidebarList() {
         const sidebar = document.querySelector('#sidebar');
         if (!sidebar) return null;
-        const own = sidebar.querySelector('ul.mbtb-side') || sidebar.querySelector('h2.editing + ul.links');
+        const own = sidebar.querySelector('ul.mbtb-side');
         if (own) return own;
         addStyle();
-        const made = mbtbEl('ul', { className: 'links mbtb-side' });
-        const raw = sidebar.querySelector('a[href$="/data"]');
-        // Beside a plain link it is a plain link too: no bullet, no indent.
-        if (raw) made.style.cssText = 'list-style:none;margin:0;padding:0';
-        if (raw) (raw.closest('p') || raw).after(made);
-        else sidebar.append(mbtbEl('h2', { className: 'editing' }, 'Editing'), made);
-        return made;
+        const section = [mbtbEl('h2', { className: 'toolbox mbtb-side-heading' }, 'ToolBox'),
+            mbtbEl('ul', { className: 'links mbtb-side' })];
+        const after = sidebar.querySelector('h2.editing + ul.links');
+        if (after) after.after(...section);
+        else sidebar.append(...section);
+        return section[1];
     }
     // One script function: a sidebar link with its status under it. One with a
     // panel of controls (or on a page without a sidebar) is a tab instead.
@@ -1669,7 +1669,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 display: flex;
                 height: 25px;
                 margin-top: 5px !important;
-                flex: 0 1 180px;
+                flex: 0 1 280px;
                 min-width: 55px;
             }
     
@@ -1770,24 +1770,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return {form, input};
         };
     
-        const barcodeSearch = makeSearchForm(
-            'barcode',
-            'Barcode',
-            'Search MusicBrainz releases by barcode',
-            true
-        );
-    
-        const catnoSearch = makeSearchForm(
-            'catno',
-            'Catalog number',
-            'Search MusicBrainz releases by catalog number'
-        );
-    
-        const labelCodeSearch = makeSearchForm(
-            'code',
-            'Label code',
-            'Search MusicBrainz labels by label code',
-            true
+        // One box for the three: what is typed says which search it is.
+        const codeSearch = makeSearchForm(
+            'codes',
+            'Barcode, catalog no. or label code',
+            'Search MusicBrainz by barcode, catalog number or label code (LC …)'
         );
 
         searchContainer.insertBefore(group, nativeForm);
@@ -1806,7 +1793,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             .toLocaleLowerCase('en-US')
             .replace(/[\p{P}\p{S}\s]+/gu, '');
     
-        const openUniqueReleaseOrResults = async (query, catalogNumber = null) => {
+        const openUniqueReleaseOrResults = async (query, catalogNumber = null, ifNone = null) => {
             const resultsUrl = buildSearchUrl(query);
             const apiUrl = new URL('/ws/2/release/', location.origin);
             apiUrl.searchParams.set('query', query);
@@ -1824,6 +1811,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 if (response.ok) {
                     const data = await response.json();
                     const releases = Array.isArray(data.releases) ? data.releases : [];
+                    if (ifNone && !Number(data.count)) return ifNone();
     
                     if (catalogNumber) {
                         const wanted = normalizeCatalogNumber(catalogNumber);
@@ -1900,54 +1888,31 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             location.assign(resultsUrl.toString());
         };
 
-        barcodeSearch.form.addEventListener('submit', (event) => {
-            event.preventDefault();
-    
-            const barcode = barcodeSearch.input.value.replace(/\D/g, '');
-    
-            if (!barcode) {
-                barcodeSearch.input.focus();
-                return;
-            }
-    
-            openUniqueReleaseOrResults('barcode:' + barcode);
-        });
-    
-        catnoSearch.form.addEventListener('submit', (event) => {
-            event.preventDefault();
-    
-            const catalogNumber = catnoSearch.input.value.trim();
-    
-            if (!catalogNumber) {
-                catnoSearch.input.focus();
-                return;
-            }
-    
-            const escapedCatalogNumber = catalogNumber
-                .replace(/\\/g, '\\\\')
-                .replace(/"/g, '\\"');
-    
-            openUniqueReleaseOrResults(
-                'catno:"' + escapedCatalogNumber + '"',
-                catalogNumber
-            );
-        });
+        const openCatalogNumber = (value, ifNone = null) => openUniqueReleaseOrResults(
+            'catno:"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"', value, ifNone);
+        const openLabelCode = (digits) =>
+            openUniqueLabelOrResults(buildLabelCodeQuery(digits), normalizeLabelCode(digits));
 
-        labelCodeSearch.input.addEventListener('input', () => {
-            labelCodeSearch.input.setCustomValidity('');
-        });
-
-        labelCodeSearch.form.addEventListener('submit', (event) => {
+        // "LC 193": label code. 8-14 digits: barcode, else catalog number.
+        // Anything else: catalog number; a short number no release has is a label code.
+        codeSearch.form.addEventListener('submit', (event) => {
             event.preventDefault();
 
-            const match = /^(?:LC[\s-]*)?(\d+)$/i.exec(labelCodeSearch.input.value.trim());
-            if (!match) {
-                labelCodeSearch.input.setCustomValidity('Enter a label code such as LC-0193 or 193.');
-                labelCodeSearch.input.reportValidity();
+            const value = codeSearch.input.value.trim();
+            if (!value) {
+                codeSearch.input.focus();
                 return;
             }
+            const labelCode = /^LC[\s-]*(\d+)$/i.exec(value);
+            const digits = value.replace(/[\s-]/g, '');
 
-            openUniqueLabelOrResults(buildLabelCodeQuery(match[1]), normalizeLabelCode(match[1]));
+            if (labelCode) {
+                openLabelCode(labelCode[1]);
+            } else if (/^\d{8,14}$/.test(digits)) {
+                openUniqueReleaseOrResults('barcode:' + digits, null, () => openCatalogNumber(value));
+            } else {
+                openCatalogNumber(value, /^\d{1,6}$/.test(value) ? () => openLabelCode(value) : null);
+            }
         });
     })();
     }
@@ -7361,10 +7326,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 box-shadow: inset 4px 0 0 #a85b00 !important;
             }
     
-            /* On the "Tracklist" heading line, so it widens no column. */
-            .mbtb-match-host { position: relative; height: 0; }
-            #mb-safe-recording-matcher { position: absolute; top: -1.6em; left: 9em; font-weight: normal; white-space: nowrap;
-                background: Canvas; padding: 0 3px; }
+            /* In the "Tracklist" heading itself: no floating box over the border. */
+            #mb-safe-recording-matcher { margin-left: .5em; font-weight: normal; white-space: nowrap; }
             /* Columns as wide as their text: no gaps around the lengths. */
             #track-recording-assignation { width: auto !important; }
             #track-recording-assignation td.length { width: 1%; white-space: nowrap; padding: 0 1.5em 0 .5em; }
@@ -8635,11 +8598,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             panel.querySelector('.mb-safe-stop').hidden = true;
             const status = panel.querySelector('.mb-safe-status');
             new MutationObserver(() => { status.title = status.textContent; }).observe(status, { childList: true });
-            const host = mbtbEl('div', { className: 'mbtb-match-host' }, panel);
-            table().before(host);
-            // The editor redraws the table, so put the controls back if it does.
+            const heading = () => table()?.closest('fieldset')?.querySelector(':scope > legend');
+            heading()?.append(panel);
+            // The editor redraws the heading and table, so put the controls back.
             new MutationObserver(() => {
-                if (!host.isConnected) table()?.before(host);
+                if (!panel.isConnected) heading()?.append(panel);
             }).observe(document.getElementById('recordings'), { childList: true, subtree: true });
             updateDuplicateHighlights();
             migrateLocalIsrcChoices();
@@ -23981,7 +23944,11 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const tabList = tabs?.querySelector(':scope > ul.tabs');
 
     const style = document.createElement('style');
-    style.textContent = '.mbtb-hidden { display: none !important; }';
+    // MusicBrainz's sidebar is 218px wide, mostly empty beside its short lines:
+    // narrower, so the page gets the room.
+    style.textContent = `.mbtb-hidden { display: none !important; }
+        #page #sidebar { width: 170px; }
+        #page #sidebar .cover-art img, #page #sidebar .event-art img, #page #sidebar .picture img { max-width: 170px; }`;
     document.head.append(style);
 
     // Section start: its key; null for an element that continues the section.
@@ -23990,6 +23957,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         if (element.id === 'sidebar-tags') return 'tags';
         if (element.matches('p.lastupdate')) return 'lastupdate';
         if (element.tagName !== 'H2') return null;
+        if (element.classList.contains('mbtb-side-heading')) return 'toolbox';
         const name = element.classList[0] || '';
         if (/-information$/.test(name)) return 'information';
         return KNOWN.has(name) ? name : 'other';
@@ -24014,7 +23982,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
                 sectionOf.set(element, key);
             }
             current = key;
-            if (!mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
+            if (key !== 'toolbox' && !mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
             if (REPLACED.some(selector => element.matches(selector))) element.classList.add('mbtb-hidden');
         }
         const visible = [...sidebar.children].some(element => !element.classList.contains('mbtb-hidden')
@@ -24126,11 +24094,11 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     }).observe(document.querySelector('#page') || document.body, { childList: true, subtree: true });
 })();
 
-// Compact header: the logo without its text, the site menus (About us,
-// Products, Search, Editing, Documentation) on the account menu's line, the
-// language menu only on the main page. Table cells centred vertically.
+// Compact header: the logo without its text, the Search and Editing menus on
+// the account menu's line. Table cells centred vertically. The main page is
+// left as MusicBrainz makes it: nothing hidden or moved there.
 (() => {
-    if (!MBTB_ON_MB || !mbtbLayoutSetting('compact-header')) return;
+    if (!MBTB_ON_MB || location.pathname === '/' || !mbtbLayoutSetting('compact-header')) return;
     const style = document.createElement('style');
     style.textContent = `
         .header a.logo { display: inline-block; width: 26px; overflow: hidden; vertical-align: top; }
@@ -24142,18 +24110,27 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const accountMenu = document.querySelector('.header .right .top .links-container ul.menu');
     const siteMenu = document.querySelector('.header .right .bottom ul.menu');
     if (!accountMenu || !siteMenu) return;
-    const mainPage = location.pathname === '/';
     for (const item of [...siteMenu.children]) {
         if (item.classList.contains('language-selector')) {
-            if (!mainPage) item.classList.add('mbtb-hidden');
+            item.classList.add('mbtb-hidden');
             continue;
         }
         item.classList.add('mbtb-site-menu');
         // About us, Products and Documentation: main page only.
-        if (!mainPage && item.matches('.about, .products, .documentation')) item.classList.add('mbtb-hidden');
+        if (item.matches('.about, .products, .documentation')) item.classList.add('mbtb-hidden');
         accountMenu.append(item);
     }
-    if (mainPage) return;
+    // "My data" goes into the user's own menu; "Log out" stays last.
+    const own = accountMenu.querySelector(':scope > li.account > ul');
+    const data = accountMenu.querySelector(':scope > li.data');
+    if (own && data) {
+        const logout = own.querySelector(':scope > li > a[href^="/logout"]')?.parentElement;
+        const entries = [...data.querySelectorAll(':scope > ul > li')];
+        entries[0]?.classList.add('separator');
+        own.append(...entries);
+        if (logout) { logout.classList.add('separator'); own.append(logout); }
+        data.classList.add('mbtb-hidden');
+    }
     siteMenu.closest('.bottom').classList.add('mbtb-hidden');
     document.querySelector('#footer')?.classList.add('mbtb-hidden');
     // The header's fixed height kept room for the second line: one line now.
@@ -24176,7 +24153,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         td.mbtb-one-line .comment { white-space: normal; }
         td.mbtb-name > a, td.mbtb-name > bdi, td.mbtb-name > span > a, td.mbtb-name > .name-variation > a { white-space: nowrap; }
         /* No room: first the other columns wrap, then only the long names. */
-        table.mbtb-squeeze td:not(.mbtb-one-line):not(.mbtb-name) { white-space: normal !important; }
+        table.mbtb-squeeze td:not(.mbtb-one-line):not(.mbtb-name):not(.mbtb-isrc):not(.mbtb-acoustid) { white-space: normal !important; }
         table.mbtb-wrap-long td.mbtb-long, table.mbtb-wrap-long td.mbtb-long a, table.mbtb-wrap-long td.mbtb-long bdi { white-space: normal; }
         /* Last resort, where an added column would push the page sideways. */
         table.mbtb-wrap-all td.mbtb-one-line, table.mbtb-wrap-all td.mbtb-one-line a, table.mbtb-wrap-all td.mbtb-one-line bdi { white-space: normal; }`;
@@ -24237,6 +24214,8 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const style = document.createElement('style');
     style.textContent = `
         .mbtb-credit-hidden { display: none !important; }
+        td.mbtb-folded { white-space: nowrap; }
+        td.mbtb-folded .comment { white-space: normal; }
         button.mbtb-credits-toggle { font-size: 12px; font-weight: normal; margin-left: .5em; vertical-align: middle; }`;
     document.head.append(style);
     const KEEP = /^(?:associated singles\/EPs|single\/EP which was taken from|included in|external links|.*manufactur)/i;
@@ -24274,6 +24253,27 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
                 }
                 title.classList.toggle('mbtb-credit-hidden', !any);
             }
+        }
+        // MusicBrainz's "Display credits inline" takes a row of its own: it goes
+        // beside the "Tracklist" heading, like "show all" beside "Credits".
+        const inline = document.querySelector('#content #toggle-credits');
+        const tracklist = document.querySelector('#content h2.tracklist');
+        if (inline && tracklist && inline.parentElement !== tracklist) {
+            inline.classList.add('mbtb-credits-toggle');
+            tracklist.append(' ', inline);
+        }
+        // Long descriptions of the release group's other releases: behind "(…)".
+        for (const comment of document.querySelectorAll('#content [id$="-relationships"] td .comment, #content .bottom-credits td .comment')) {
+            if (comment.dataset.mbtbFold || comment.textContent.length <= 30) continue;
+            const label = comment.closest('tr')?.querySelector(':scope > th')?.textContent.trim() || '';
+            if (!/^(?:included in|associated singles|single\/EP)/i.test(label)) continue;
+            comment.dataset.mbtbFold = '1';
+            comment.classList.add('mbtb-credit-hidden');
+            const fold = mbtbEl('button', { type: 'button', className: 'btn-link mbtb-comment-fold',
+                title: comment.textContent, onclick: () => comment.classList.toggle('mbtb-credit-hidden') }, '(…)');
+            comment.before(fold, ' ');
+            // "(…)" stays on its release's line; the label column wraps instead.
+            comment.closest('td').classList.add('mbtb-folded');
         }
         const text = expanded ? 'hide' : `show all (${hidden})`;
         if (toggle.textContent !== text) toggle.textContent = text;
@@ -24397,11 +24397,9 @@ const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/
     .replace(/[‘’´`]/g, "'").replace(/[“”„]/g, '"').replace(/[‐-―]/g, '-').replace(/\s+/g, ' ').trim();
 
 // ---------------------------------------------------------------------------
-// Mixed-script words: Latin letters inside Cyrillic words (and the reverse) are
-// highlighted, after "MusicBrainz Ukrainian mixed-script detector" (MIT,
-// greasyfork.org/scripts/578119), and fixed in one click: release and recording
-// pages lists submit the recording titles; the release editor rewrites the
-// release and track titles.
+// Mixed-script words: Latin letters inside Cyrillic words (and the reverse),
+// after "MusicBrainz Ukrainian mixed-script detector" (MIT,
+// greasyfork.org/scripts/578119). This part knows the look-alike letters.
 const mbtbMixed = (() => {
     const LATIN = 'ABCEHIKMOPTXYaceiopxyÏïËë';
     const CYRILLIC = 'АВСЕНІКМОРТХУасеіорхуЇїЁё';
@@ -24423,7 +24421,21 @@ const mbtbMixed = (() => {
         if (canCyrillic && (!canLatin || cyrillic.length >= latin.length)) return swap(toCyrillic);
         return canLatin ? swap(toLatin) : word;
     }
+    // The letters that are in the other script, as [from, to] runs of a mixed
+    // word; the whole word when a letter has no look-alike.
+    function odd(word) {
+        const fixed = fixWord(word);
+        if (fixed === word || fixed.length !== word.length) return [[0, word.length]];
+        const runs = [];
+        for (let i = 0; i < word.length; i++) {
+            if (word[i] === fixed[i]) continue;
+            if (runs.length && runs[runs.length - 1][1] === i) runs[runs.length - 1][1] = i + 1;
+            else runs.push([i, i + 1]);
+        }
+        return runs;
+    }
     return {
+        odd,
         has: text => (String(text).match(WORD) || []).some(mixed),
         words: text => (String(text).match(WORD) || []).filter(mixed),
         fix: text => String(text).replace(WORD, fixWord),
@@ -24431,120 +24443,283 @@ const mbtbMixed = (() => {
     };
 })();
 
+// Mixed letters are pointed out wherever they are: release, release group,
+// artist, song and work titles, credits, comments, any text on the site.
 (() => {
     if (!MBTB_ON_MB) return;
     const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     const WHAT = 'Changed: look-alike Latin/Cyrillic letters in mixed-script words';
+    const view = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const wrong = text => mbtbMixed.fix(text) !== text;
+    const fixedNote = note => mbtbNote(note, WHAT, SCRIPT);
     const style = document.createElement('style');
-    style.textContent = `
-        .mbtb-mixed { background: rgba(255, 0, 0, 0.18); border-bottom: 2px dotted red; border-radius: 2px; cursor: help; }`;
+    // Only a pointer at the letters: the mix can be the artist's intention.
+    style.textContent = `::highlight(mbtb-mixed) { text-decoration: underline dotted red 2px; }
+        .mbtb-mixed-lists { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 3em; }
+        .mbtb-mixed-lists ul { list-style: none; margin: .3em 0 .6em; padding: 0; }`;
     document.head.append(style);
 
-    // Release editor: one button in each medium's own row of buttons.
-    if (/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) {
-        const inputs = () => [...document.querySelectorAll('#release-editor input.track-name, #release-editor input#name')];
-        const set = (input, value) => {
-            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-        };
-        function fixAll(button) {
-            const wrong = inputs().filter(input => mbtbMixed.fix(input.value) !== input.value);
-            wrong.forEach(input => set(input, mbtbMixed.fix(input.value)));
-            const note = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (wrong.length && note) set(note, mbtbNote(note.value, WHAT, SCRIPT));
-            button.textContent = `Fixed ${wrong.length}`;
-            setTimeout(() => { button.textContent = 'Fix mixed letters'; sync(); }, 1500);
-        }
-        function sync() {
-            const useful = inputs().some(input => mbtbMixed.fix(input.value) !== input.value);
-            for (const swap of document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')) {
-                let button = swap.parentElement.querySelector(':scope > .mbtb-fix-mixed');
-                if (!button) {
-                    button = mbtbEl('button', { type: 'button', className: 'mbtb-fix-mixed' }, 'Fix mixed letters');
-                    button.addEventListener('click', () => fixAll(button));
-                    swap.after(' ', button);
+    // Text: highlight ranges, which leave the page's own elements untouched.
+    const marks = view.CSS?.highlights ? new view.Highlight() : null;
+    if (marks) view.CSS.highlights.set('mbtb-mixed', marks);
+    function highlight() {
+        if (!marks) return;
+        marks.clear();
+        const walker = document.createTreeWalker(document.querySelector('#page') || document.body, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.parentElement.closest('script, style, textarea, select') || !mbtbMixed.has(node.nodeValue)) continue;
+            for (const match of node.nodeValue.matchAll(mbtbMixed.WORD)) {
+                if (!mbtbMixed.mixed(match[0])) continue;
+                for (const [from, to] of mbtbMixed.odd(match[0])) {
+                    const range = document.createRange();
+                    range.setStart(node, match.index + from);
+                    range.setEnd(node, match.index + to);
+                    marks.add(range);
                 }
-                if (button.hidden === useful) button.hidden = !useful;
             }
         }
-        let queued = false;
-        const later = () => {
-            if (queued) return;
-            queued = true;
-            setTimeout(() => { queued = false; sync(); }, 200);
-        };
-        document.addEventListener('input', later, true);
-        new MutationObserver(later).observe(document.body, { childList: true, subtree: true });
-        sync();
+    }
+
+    // A field cannot style single letters: dotted lines are painted in its
+    // background under the odd ones, where the text puts them.
+    const ruler = document.createElement('canvas').getContext('2d');
+    function underline(input) {
+        const lines = [];
+        const words = mbtbMixed.words(input.value);
+        if (words.length) {
+            const css = getComputedStyle(input);
+            ruler.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+            const start = parseFloat(css.paddingLeft) - input.scrollLeft;
+            const width = text => ruler.measureText(text).width;
+            for (const match of input.value.matchAll(mbtbMixed.WORD)) {
+                if (!mbtbMixed.mixed(match[0])) continue;
+                for (const [from, to] of mbtbMixed.odd(match[0])) {
+                    lines.push([start + width(input.value.slice(0, match.index + from)),
+                        width(input.value.slice(match.index + from, match.index + to))]);
+                }
+            }
+        }
+        const key = lines.join(';');
+        if ((input.dataset.mbtbMarks || '') === key) return;
+        input.dataset.mbtbMarks = key;
+        Object.assign(input.style, {
+            backgroundImage: lines.map(() => 'repeating-linear-gradient(90deg, red 0 2px, transparent 2px 4px)').join(', '),
+            backgroundPosition: lines.map(([x]) => `${x}px calc(100% - 2px)`).join(', '),
+            backgroundSize: lines.map(([, w]) => `${w}px 2px`).join(', '),
+            backgroundRepeat: lines.length ? 'no-repeat' : '',
+        });
+        input.title = words.length ? `Latin and Cyrillic letters mixed in: ${words.join(', ')}` : '';
+    }
+    const fields = root => [...root.querySelectorAll('input:not([type]), input[type="text"]')];
+    const set = (input, value) => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    const EDITOR = /^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname);
+    const FORM = /^\/(?:artist|release-group|work|label|recording|event|place|series|area|instrument)\/(?:create|[0-9a-f-]{36}\/edit)\/?$/i
+        .test(location.pathname);
+
+    // Release editor: the fields a release edit changes, and the tracks whose
+    // recording needs the same new title as the track (ticked with the
+    // editor's own "copy the title to the recording").
+    const releaseFields = () => [...document.querySelectorAll('#release-editor input.track-name, #release-editor input#name')];
+    const recordingFixes = () => (view.MB?.releaseEditor?.rootField?.release?.()?.mediums?.() || [])
+        .flatMap(medium => medium.tracks())
+        .filter(track => {
+            const recording = track.hasExistingRecording?.() && track.recording();
+            return recording && !track.updateRecordingTitle() && wrong(recording.name)
+                && mbtbMixed.fix(recording.name) === mbtbMixed.fix(track.name());
+        });
+    function fixRelease(button) {
+        const changedFields = releaseFields().filter(input => wrong(input.value));
+        changedFields.forEach(input => set(input, mbtbMixed.fix(input.value)));
+        const recordings = recordingFixes();
+        recordings.forEach(track => track.updateRecordingTitle(true));
+        const changed = Math.max(changedFields.length, recordings.length);
+        const note = document.querySelector('#edit-note-text, textarea.edit-note');
+        if (changed && note) set(note, fixedNote(note.value));
+        button.textContent = `Fixed ${changed}`;
+        setTimeout(() => { button.textContent = 'Fix mixed letters'; sync(); }, 1500);
+    }
+    function releaseButtons() {
+        const count = Math.max(releaseFields().filter(input => wrong(input.value)).length, recordingFixes().length);
+        const label = `Fix mixed letters (${count})`;
+        for (const swap of document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')) {
+            let button = swap.parentElement.querySelector(':scope > .mbtb-fix-mixed');
+            if (!button) {
+                button = mbtbEl('button', { type: 'button', className: 'mbtb-fix-mixed' }, label);
+                button.addEventListener('click', () => fixRelease(button));
+                swap.after(' ', button);
+            }
+            if (button.hidden === Boolean(count)) button.hidden = !count;
+            if (count && !button.textContent.startsWith('Fixed') && button.textContent !== label) button.textContent = label;
+        }
+    }
+
+    // Artist, release group, work, label… forms: a button after the name.
+    function formButton() {
+        const name = document.querySelector('#page form input[name$=".name"]');
+        if (!name) return;
+        const form = name.form;
+        let button = form.querySelector('.mbtb-fix-mixed');
+        if (!button) {
+            button = mbtbEl('button', { type: 'button', className: 'mbtb-fix-mixed' }, 'Fix mixed letters');
+            button.addEventListener('click', () => {
+                fields(form).filter(input => wrong(input.value)).forEach(input => set(input, mbtbMixed.fix(input.value)));
+                const note = form.querySelector('textarea.edit-note, textarea[name$=".edit_note"]');
+                if (note) set(note, fixedNote(note.value));
+                sync();
+            });
+            name.after(' ', button);
+        }
+        const hidden = !fields(form).some(input => wrong(input.value));
+        if (button.hidden !== hidden) button.hidden = hidden;
+    }
+
+    function sync() {
+        highlight();
+        fields(document.querySelector('#page') || document.body).forEach(underline);
+        if (EDITOR) releaseButtons();
+        else if (FORM) formButton();
+    }
+    let queued = false;
+    const later = () => {
+        if (queued) return;
+        queued = true;
+        setTimeout(() => { queued = false; sync(); }, 200);
+    };
+    document.addEventListener('input', later, true);
+    // "Guess case" and the like set the fields without typing.
+    document.addEventListener('click', later, true);
+    new MutationObserver(later).observe(document.querySelector('#page') || document.body,
+        { childList: true, characterData: true, subtree: true });
+    sync();
+
+    // Sent here to check a release: open the tracklist, change nothing.
+    if (EDITOR && new URLSearchParams(location.search).has('mbtb-mixed')) {
+        let tries = 60;
+        const timer = setInterval(() => {
+            const tab = document.querySelector('#release-editor a[href="#tracklist"]');
+            const ready = tab && view.MB?.releaseEditor?.rootField?.release?.()?.mediums?.().length;
+            if (ready) tab.click();
+            if (ready || --tries <= 0) clearInterval(timer);
+        }, 500);
+    }
+    if (EDITOR || FORM || !mbtbLoggedIn()) return;
+
+    const editorUrl = gid => `/release/${gid}/edit?mbtb-mixed=1`;
+    const warn = error => console.warn('[MusicBrainz ToolBox] mixed letters', error);
+    const sidebarLink = (label, title, url) => mbtbUi.tool({ label, order: 6, title, onClick: () => location.assign(url) });
+    if (MBTB_RELEASE_ID) {
+        (async () => {
+            const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
+            const count = release.media.flatMap(medium => medium.tracks || [])
+                .filter(track => wrong(track.title) || wrong(track.recording.title)).length;
+            if (!count && !wrong(release.title)) return;
+            sidebarLink(`Fix mixed letters (${count || 1})`, 'Open the release editor to check and fix them', editorUrl(MBTB_RELEASE_ID));
+        })().catch(warn);
         return;
     }
 
-    // Lists: highlight the mixed words in titles.
-    const TITLES = ['.title a', '.title bdi', '.name-variation a', '.name-variation bdi', 'a > bdi']
-        .map(selector => `#content table.tbl.medium ${selector}, #content table.tbl.mergeable-table ${selector}`).join(', ');
-    function mark(node) {
-        const text = node.nodeValue;
-        if (node.parentElement.closest('.mbtb-mixed') || !mbtbMixed.has(text)) return;
-        const parts = [];
-        let end = 0;
-        for (const match of text.matchAll(mbtbMixed.WORD)) {
-            const word = match[0];
-            if (!mbtbMixed.mixed(word)) continue;
-            parts.push(text.slice(end, match.index), mbtbEl('span', { className: 'mbtb-mixed',
-                title: `Latin letters: ${[...new Set(word.match(/\p{Script=Latin}/gu))].join(', ')}` }, word));
-            end = match.index + word.length;
-        }
-        parts.push(text.slice(end));
-        node.replaceWith(...parts);
+    // An artist's recordings, or one recording: fix either the releases (each
+    // in its editor) or only the recordings (submitted from here).
+    const [, kind, gid] = location.pathname.match(/^\/(artist)\/([0-9a-f-]{36})\/recordings\/?$/i)
+        || location.pathname.match(/^\/(recording)\/([0-9a-f-]{36})\/?$/i) || [];
+    if (!kind) {
+        // Another page whose own name is mixed: it is fixed on its edit form.
+        const own = location.pathname.match(/^\/(?:artist|release-group|work|label|event|place|series)\/[0-9a-f-]{36}\/?$/i);
+        const heading = document.querySelector('#content h1 bdi')?.textContent || '';
+        if (own && wrong(heading)) sidebarLink('Fix mixed letters', 'Open the edit form to fix the name', `${own[0].replace(/\/$/, '')}/edit`);
+        return;
     }
-    function highlight() {
-        document.querySelectorAll(TITLES).forEach(element => {
-            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-            const nodes = [];
-            while (walker.nextNode()) nodes.push(walker.currentNode);
-            nodes.forEach(mark);
-        });
-    }
-    highlight();
-    let queued = false;
-    new MutationObserver(() => {
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(() => { queued = false; highlight(); });
-    }).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
 
-    // The fix: recording titles of a release, or of an artist's recordings list.
-    if (!mbtbLoggedIn()) return;
-    async function recordings() {
-        if (MBTB_RELEASE_ID) {
-            const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
-            return release.media.flatMap(medium => medium.tracks || []).map(track => [track.recording.id, track.recording.title]);
+    // Every page of a web service list.
+    async function all(path, list, progress) {
+        const found = [];
+        for (let offset = 0, total = 1; offset < total;) {
+            const data = await mbtbWs(`${path}&limit=100&offset=${offset}`);
+            const items = data[`${list}s`] || [];
+            total = data[`${list}-count`] || 0;
+            offset += items.length;
+            found.push(...items);
+            progress(`Checking ${list}s ${offset}/${total}...`);
+            if (!items.length) break;
         }
-        if (!/^\/artist\/[0-9a-f-]{36}\/recordings\/?$/i.test(location.pathname)) return [];
-        return [...document.querySelectorAll('#content table.tbl a[href^="/recording/"]')]
-            .map(link => [link.getAttribute('href').match(/^\/recording\/([0-9a-f-]{36})$/i)?.[1], link.textContent])
-            .filter(([gid]) => gid);
+        return found;
     }
-    (async () => {
-        const wrong = [...new Map(await recordings())].filter(([, title]) => mbtbMixed.fix(title) !== title);
-        if (!wrong.length) return;
-        const submit = mbtbFormButton('Submit changes', '', () => send().catch(error => {
-            tool.setStatus(error.message, 'bad');
-            submit.disabled = false;
-        }));
-        const tool = mbtbTrackBar({ label: `Fix mixed letters (${wrong.length})`, order: 6,
-            title: 'Fix recording titles that mix Latin and Cyrillic letters' });
-        tool.set(...wrong.map(([gid, title]) => [`${title} →`,
-            mbtbEl('a', { href: `/recording/${gid}` }, mbtbMixed.fix(title))]), ['', submit]);
-        async function send() {
-            submit.disabled = true;
-            tool.setStatus('Submitting...');
-            await mbtbCreateEdits(wrong.map(([gid, title]) => ({ edit_type: 72, to_edit: gid, name: mbtbMixed.fix(title) })),
-                mbtbNote('', `${WHAT}:\n${wrong.map(([, title]) => `${title} → ${mbtbMixed.fix(title)}`).join('\n')}`, SCRIPT));
-            tool.setStatus(`${wrong.length} submitted`, 'ok');
+    const releaseTitles = release => [release.title, ...(release.media || [])
+        .flatMap(medium => medium.tracks || [])
+        .flatMap(track => [track.title, track.recording?.title || ''])];
+
+    let started = false;
+    const tool = mbtbTrackBar({ label: 'Fix mixed letters', order: 6,
+        title: 'Find titles that mix Latin and Cyrillic letters', onOpen: () => { if (!started) scan().catch(warn); } });
+    async function scan() {
+        started = true;
+        const progress = text => tool.setStatus(text);
+        tool.set([null]);
+        progress('Checking...');
+        let recordings;
+        let releases;
+        if (kind === 'recording') {
+            const title = document.querySelector('#content .recordingheader h1 bdi')?.textContent || '';
+            recordings = [{ id: gid, title }];
+            releases = await all(`release?recording=${gid}&inc=recordings`, 'release', progress);
+        } else {
+            recordings = await all(`recording?artist=${gid}`, 'recording', progress);
+            releases = [
+                ...await all(`release?artist=${gid}&inc=recordings`, 'release', progress),
+                ...await all(`release?track_artist=${gid}&inc=recordings`, 'release', progress),
+            ];
         }
-    })().catch(error => console.warn('[MusicBrainz ToolBox] mixed letters', error));
+        recordings = recordings.filter(recording => wrong(recording.title));
+        releases = [...new Map(releases.map(release => [release.id, release])).values()]
+            .filter(release => releaseTitles(release).some(wrong));
+        show(recordings, releases);
+    }
+
+    function column(heading, rows, label, run) {
+        const ticks = rows.map(() => mbtbEl('input', { type: 'checkbox', checked: true, title: 'Untick an intended mix' }));
+        const every = mbtbEl('input', { type: 'checkbox', checked: true,
+            onchange: () => ticks.forEach(tick => { tick.checked = every.checked; }) });
+        const button = mbtbFormButton(label, '', () => run(rows.filter((_, i) => ticks[i].checked), button));
+        return mbtbEl('div', {}, mbtbEl('label', {}, every, ` ${heading} (${rows.length})`),
+            mbtbEl('ul', {}, ...rows.map((row, i) => mbtbEl('li', {}, ticks[i], ' ', row.text))), button);
+    }
+    function show(recordings, releases) {
+        if (!recordings.length && !releases.length) {
+            tool.set([null]);
+            tool.setStatus('No mixed letters', 'ok');
+            return;
+        }
+        const columns = mbtbEl('div', { className: 'mbtb-mixed-lists' },
+            column('Releases', releases.map(release => ({ id: release.id, text: mbtbEl('a', { href: `/release/${release.id}` },
+                [release.title, release.date?.slice(0, 4), release.country].filter(Boolean).join(' · ')) })),
+            'Edit checked releases', rows => rows.forEach(({ id }) => {
+                const url = location.origin + editorUrl(id);
+                if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: false, insert: true });
+                else window.open(url);
+            })),
+            column('Recordings', recordings.map(({ id, title }) => ({ id, title, text: mbtbEl('a', { href: `/recording/${id}` },
+                `${title} → ${mbtbMixed.fix(title)}`) })),
+            'Submit checked recordings', (rows, button) => send(rows, button).catch(error => {
+                tool.setStatus(error.message, 'bad');
+                button.disabled = false;
+            })));
+        tool.set([null, columns]);
+        tool.setStatus('');
+    }
+    async function send(rows, button) {
+        if (!rows.length) return;
+        button.disabled = true;
+        tool.setStatus('Submitting...');
+        await mbtbCreateEdits(rows.map(({ id, title }) => ({ edit_type: 72, to_edit: id, name: mbtbMixed.fix(title) })),
+            fixedNote('').replace(WHAT, `${WHAT}:\n${rows.map(({ title }) => `${title} → ${mbtbMixed.fix(title)}`).join('\n')}`));
+        tool.setStatus(`${rows.length} submitted`, 'ok');
+    }
 })();
 
 // ---------------------------------------------------------------------------
@@ -25023,8 +25198,8 @@ const mbtbTicks = (() => {
     let stop = null;
     const inputs = new Set();
     const style = document.createElement('style');
-    style.textContent = `input.recording-comment { background: inherit; border: 1px #999 solid; width: 32em;
-        max-width: 100%; margin-left: 0.5em; }
+    style.textContent = `input.recording-comment { background: inherit; border: 1px #999 solid; width: 45%; min-width: 6em;
+        max-width: 32em; margin-left: 0.5em; }
         input.recording-comment.mbtb-changed { border-color: red; }`;
     document.head.append(style);
 

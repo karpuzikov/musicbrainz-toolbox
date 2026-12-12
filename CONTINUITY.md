@@ -320,3 +320,36 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Ported "MusicBrainz Ukrainian mixed-script detector" (MIT, greasyfork 578119): mixed words highlighted in tracklists and lists.
 - Added one-click fix: sidebar "Fix mixed letters (N)" on release and artist recordings pages submits corrected recording titles after showing old → new; release editor "Fix mixed letters" button rewrites release and track titles (user reviews and submits). Artist names and credits are not changed. Words with a letter that has no look-alike are left highlighted.
 - Checked with faked titles and saving blocked. NOT RUN: real submit, a real mixed-script release, artist recordings page, release add page, real Tampermonkey.
+
+## 2026-12-12 - v1.0.187 own sidebar section - Under construction ⚠️
+- User choice: the script's sidebar links sit under their own "ToolBox" heading, after MusicBrainz's "Editing" links (end of the sidebar on edit pages), never inside the site's list. The "other sections" layout settings do not hide it.
+- Checked with saving blocked: artist recordings, release, release group, edit page. NOT RUN: real Tampermonkey, real submit.
+
+## 2026-12-12 - v1.0.188 disambiguation fields no longer widen the page - Under construction ⚠️
+- The fields are 45% of the Title column (6em-32em), so opening the form causes no sideways scroll, and ISRC/AcoustID cells stay on one line ("+1" was wrapping).
+- Checked at 826px on one release. NOT RUN: real Tampermonkey.
+
+## 2026-12-12 - v1.0.189 one account menu, fewer rows - Under construction ⚠️
+- "My data" entries are inside the username menu ("Log out" last); part of the compact-header setting.
+- Release page: long release-group descriptions in Credits sit behind "(…)" on the same line; "Display credits inline" is beside the "Tracklist" heading (compact-release setting).
+- Open: user mentioned empty space beside the sidebar section; meaning not confirmed.
+- Checked on one release, saving blocked. NOT RUN: real Tampermonkey, main page menu.
+
+## 2026-12-12 - v1.0.190-1.0.194 - Under construction ⚠️
+- Sidebar is 170px wide (was 218px).
+- Header: one box for barcode, catalog number and label code ("LC 193"; 8-14 digits = barcode, else catalog number; a short number no release has = label code).
+- Mixed Latin/Cyrillic (user rule): a mix can be intentional, so only point at it. Dotted red underline under the odd letters only (never a whole title or field), and nothing changes without a click. Editor button fixes release/track titles and ticks "copy title to recording" where the recording needs the same; release page link opens the editor's tracklist; recording and artist-recordings pages have a tick per title.
+- Recording matcher toolbar sits inside the "Tracklist" legend (the floating `Canvas` box drew white bars under a dark theme).
+- Checked on release cd2ac244 (editor, saving blocked) and one recording. NOT RUN: real Tampermonkey, any real submit, dark theme extension, mediums not loaded in the editor.
+
+## 2026-12-12 - v1.0.195-1.0.196 - Under construction ⚠️
+- Mixed letters are pointed out in any text and text field on the site (custom highlight ranges; the page's elements are not changed).
+- Artist recordings and recording pages: "Fix mixed letters" lists releases and recordings with ticks: "Edit checked releases" (each editor in a new tab) or "Submit checked recordings". Other entity pages link to their edit form, which has a button after the name.
+- Main page: nothing hidden, "My data" stays its own menu.
+- User rule: all development on https://test.musicbrainz.org/ ; the script now matches and runs there. Modules that call https://musicbrainz.org/ws/2 by full address still read from the live site.
+- Checked on the live site (saving blocked): the two lists for one artist (2 releases, 13 recordings). NOT RUN: anything on the test server (the built-in browser denies it local network access), opening the checked releases, entity edit form button, main page after the change, real Tampermonkey, any submit.
+
+## 2026-12-12 - v1.0.197 main page left alone; no test server - Under construction ⚠️
+- User: "forget about test.musicbrainz.org". The test-server support of 1.0.196 and its rule are removed.
+- The main page keeps MusicBrainz's own header and menus; nothing is hidden or moved there.
+- Checked on the live main page: nothing hidden, no sideways scroll. NOT RUN: real Tampermonkey.
