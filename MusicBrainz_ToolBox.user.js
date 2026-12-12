@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.184
+// @version      1.0.185
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -241,8 +241,6 @@ const mbtbUi = (() => {
             ul.tabs .mbtb-panel[hidden] { display: none; }
             ul.tabs .mbtb-panel.mbtb-right { left: auto; right: 0; }
             /* A function working with the page: its controls inline in the page. */
-            .mbtb-trackbar { margin-left: 1em; font-size: 11px; font-weight: normal; vertical-align: middle; color: initial; }
-            .mbtb-trackbar > button.styled-button.mbtb-mini.mbtb-on { background: #eb743b; border-color: #eb743b; color: #fff; }
             .mbtb-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: .75em;
                 font-size: 11px; font-weight: normal; text-align: left; vertical-align: middle; white-space: normal; cursor: auto; }
             .mbtb-inline[hidden] { display: none; }
@@ -22758,15 +22756,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     }
     const label = 'Scan wrong recordings';
     const title = 'Find tracks linked to a recording of another song (title or length too far apart)';
-    const bar = release && mbtbTrackBarHost();
-    let button, status;
-    if (bar) {
-        button = mbtbIconButton('search', label, title);
-        button.dataset.order = 5;
-        status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
-        bar.append(button, status);
-    } else ({ link: button, status } = mbtbUi.tool({ label, order: 10, title }));
-    const setLabel = text => { if (bar) mbtbWord(button, text); else button.textContent = text; };
+    const { link: button, status } = mbtbUi.tool({ label, order: release ? 5 : 10, title });
+    const setLabel = text => { button.textContent = text; };
     let running = false;
     let stop = false;
     button.addEventListener('click', event => {
@@ -24303,42 +24294,47 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
 const MBTB_RELEASE_ID = MBTB_ON_MB
     ? (location.pathname.match(/^\/release\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/disc\/\d+)?\/?$/i)?.[1] || '').toLowerCase()
     : '';
-// The line of buttons beside the "Tracklist" heading.
-function mbtbTrackBarHost() {
-    const heading = document.querySelector('#content h2.tracklist');
-    if (!heading) return null;
-    let bar = heading.querySelector(':scope > .mbtb-trackbar');
-    if (!bar) {
-        mbtbUi.addStyle();
-        bar = mbtbEl('span', { className: 'mbtb-trackbar' });
-        heading.append(bar);
-    }
-    return bar;
-}
-
-// Tracklist functions: one button each beside the "Tracklist" heading. A
-// function's one field and button open right after them; one at a time.
+// Tracklist functions: a sidebar link each. Its form opens under the
+// "Tracklist" heading, laid out as in murdos's "Set recording comments for a
+// release" (Michael Wiencek, X11 license); one at a time.
+const mbtbFormButton = (word, title, onClick) => mbtbEl('button', { type: 'button', className: 'styled-button', title, onclick: onClick },
+    mbtbEl('span', { className: 'mbtb-word' }, word));
 const mbtbTrackBar = (() => {
     const tools = [];
-    let listening = false;
-    function host() {
-        const bar = mbtbTrackBarHost();
-        if (bar && !listening) {
-            listening = true;
-            document.addEventListener('keydown', event => {
-                if (event.key === 'Escape') tools.forEach(tool => tool.close());
-            });
-        }
-        return bar;
+    let styled = false;
+    function addStyle() {
+        if (styled) return;
+        styled = true;
+        const style = document.createElement('style');
+        style.textContent = `
+            .mbtb-form[hidden] { display: none; }
+            .mbtb-form td { padding: 2px 6px 2px 0; vertical-align: top; }
+            .mbtb-form input[type="text"], .mbtb-form textarea { width: 32em; max-width: 100%; box-sizing: border-box; }
+            .mbtb-form .styled-button { float: none; }
+            .mbtb-form .mbtb-status { margin-left: .5em; }
+            .mbtb-form .mbtb-status.mbtb-ok { color: #080; }
+            .mbtb-form .mbtb-status.mbtb-bad { color: #c00; }
+            #sidebar a.mbtb-on { font-weight: bold; }`;
+        document.head.append(style);
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') tools.forEach(tool => tool.close());
+        });
     }
-    return ({ icon, label, title, order, onOpen, onClose }) => {
+    return ({ label, title, order, onOpen, onClose }) => {
         const status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
-        const panel = mbtbEl('span', { className: 'mbtb-inline', hidden: true }, status);
-        const button = mbtbIconButton(icon, label, title, () => (panel.hidden ? api.open() : api.close()));
-        button.dataset.order = order;
+        const panel = mbtbEl('div', { className: 'mbtb-form', hidden: true });
+        let entry = null;
         const api = {
             panel,
-            set(...controls) { panel.replaceChildren(...controls, status); },
+            // Rows of [label, control]; no label: the control spans both columns.
+            set(...rows) {
+                panel.replaceChildren(mbtbEl('table', {}, mbtbEl('tbody', {}, ...rows.map(([text, ...controls], i) => {
+                    if (i === rows.length - 1) controls.push(status);
+                    return mbtbEl('tr', {}, ...(text
+                        ? [mbtbEl('td', {}, mbtbEl('label', {}, text)), mbtbEl('td', {}, ...controls)]
+                        : [mbtbEl('td', { colSpan: 2 }, ...controls)]));
+                }))));
+            },
             setStatus(text, kind = '') {
                 status.textContent = text || '';
                 status.className = `mbtb-status${kind ? ` mbtb-${kind}` : ''}`;
@@ -24347,22 +24343,22 @@ const mbtbTrackBar = (() => {
                 if (!panel.hidden) return;
                 tools.forEach(tool => tool.close());
                 panel.hidden = false;
-                button.classList.add('mbtb-on');
+                entry.link.classList.add('mbtb-on');
                 onOpen?.();
             },
             close() {
                 if (panel.hidden) return;
                 panel.hidden = true;
-                button.classList.remove('mbtb-on');
+                entry.link.classList.remove('mbtb-on');
                 api.setStatus('');
                 onClose?.();
             },
         };
-        const parent = host();
-        if (parent) {
-            const next = [...parent.querySelectorAll(':scope > button')].find(other => Number(other.dataset.order) > order);
-            parent.insertBefore(button, next || parent.querySelector(':scope > .mbtb-inline'));
-            parent.append(panel);
+        const heading = document.querySelector('#content h2.tracklist');
+        if (heading) {
+            addStyle();
+            entry = mbtbUi.tool({ label, title, order, onClick: () => (panel.hidden ? api.open() : api.close()) });
+            heading.after(panel);
             tools.push(api);
         }
         return api;
@@ -24595,15 +24591,15 @@ const mbtbTicks = (() => {
         .map(a => a.href.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i)?.[1]).find(Boolean);
 
     const ticks = mbtbTicks.use({ onChange: () => tracks && assign() });
-    const isrcTool = mbtbTrackBar({ icon: 'add', label: 'Submit ISRCs', order: 2,
+    const isrcTool = mbtbTrackBar({ label: 'Submit ISRCs', order: 2,
         title: 'Add ISRCs to this release\'s recordings (from Deezer, or pasted)',
         onOpen: () => { ticks.open(); field.focus(); open().catch(error => isrcTool.setStatus(`ISRC import: ${error.message}`, 'bad')); },
         onClose: () => { hide(); mbtbTicks.setAll(false); ticks.close(); } });
-    const field = mbtbEl('input', { type: 'text', placeholder: 'Paste ISRCs',
+    const field = mbtbEl('input', { type: 'text',
         title: 'Paste the ISRCs in track order; they go to every track, or to the ticked ones' });
-    const submit = mbtbIconButton('tick', 'Submit', 'Submit the new ISRCs shown in the tracklist', null);
+    const submit = mbtbFormButton('Submit', 'Submit the new ISRCs shown in the tracklist');
     submit.disabled = true;
-    isrcTool.set(field, submit);
+    isrcTool.set(['Paste ISRCs:', field], ['', submit]);
     const style = document.createElement('style');
     style.textContent = `
         .mbtb-isrc-new { margin-left: .5em; font: bold 11px monospace; color: #080; }
@@ -24828,14 +24824,14 @@ const mbtbTicks = (() => {
 (() => {
     if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
     let video = new Set(), all = [];
-    const submit = mbtbIconButton('video', 'Mark', 'Mark these recordings as videos',
+    const submit = mbtbFormButton('Mark', 'Mark these recordings as videos',
         () => send().catch(error => tool.setStatus(error.message, 'bad')));
     const ticks = mbtbTicks.use({ onChange: () => update() });
-    const tool = mbtbTrackBar({ icon: 'video', label: 'Mark as video', order: 3,
+    const tool = mbtbTrackBar({ label: 'Mark as video', order: 3,
         title: 'Mark every recording of this release, or only the ticked ones, as a video',
         onOpen: () => { ticks.open(); update(); load().catch(error => tool.setStatus(error.message, 'bad')); },
         onClose: () => { mbtbTicks.setAll(false); ticks.close(); } });
-    tool.set(submit);
+    tool.set(['', submit]);
     async function load() {
         const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
         const tracks = release.media.flatMap(medium => medium.tracks || []);
@@ -24866,68 +24862,82 @@ const mbtbTicks = (() => {
 })();
 
 // ---------------------------------------------------------------------------
-// Edit disambiguation: one field; it goes to every recording of the release,
-// or only to the ticked ones, in one request.
+// Edit disambiguation, copied from murdos's "Set recording comments for a
+// release" (Michael Wiencek, X11 license:
+// https://github.com/murdos/musicbrainz-userscripts): a field beside every
+// track title, "Set all visible comments to", edit note, votable, submit.
 (() => {
     if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
-    let current = new Map(); // recording -> disambiguation
-    const field = mbtbEl('input', { type: 'text', placeholder: 'Disambiguation', title: 'The new disambiguation; Enter applies it' });
-    const submit = mbtbIconButton('tick', 'Apply', 'Submit this disambiguation',
-        () => send().catch(error => tool.setStatus(error.message, 'bad')));
-    const ticks = mbtbTicks.use({ onChange: () => update() });
-    const tool = mbtbTrackBar({ icon: 'edit', label: 'Edit disambiguation', order: 1,
-        title: 'Set the disambiguation of every recording of this release, or only of the ticked ones',
-        onOpen: () => {
-            ticks.open();
-            update();
-            field.focus();
-            load().catch(error => tool.setStatus(error.message, 'bad'));
-        },
-        onClose: () => { mbtbTicks.setAll(false); ticks.close(); } });
-    tool.set(field, submit);
-    field.addEventListener('input', () => update());
-    field.addEventListener('keydown', event => {
-        if (event.key === 'Enter') { event.preventDefault(); if (!submit.disabled) submit.click(); }
+    let current = null; // recording -> disambiguation
+    let stop = null;
+    const inputs = new Set();
+    const style = document.createElement('style');
+    style.textContent = `input.recording-comment { background: inherit; border: 1px #999 solid; width: 32em;
+        max-width: 100%; margin-left: 0.5em; }
+        input.recording-comment.mbtb-changed { border-color: red; }`;
+    document.head.append(style);
+
+    const all = mbtbEl('input', { type: 'text' });
+    const note = mbtbEl('textarea', { rows: 5 });
+    const votable = mbtbEl('input', { type: 'checkbox' });
+    const submit = mbtbFormButton('Submit changes (visible and marked red)', '',
+        () => send().catch(error => { tool.setStatus(error.message, 'bad'); update(); }));
+    const tool = mbtbTrackBar({ label: 'Edit disambiguation', order: 1,
+        title: 'Set the disambiguation of this release\'s recordings',
+        onOpen: () => { show().catch(error => tool.setStatus(error.message, 'bad')); },
+        onClose: hide });
+    tool.set(['Set all visible comments to:', all], ['Edit note:', note],
+        ['', mbtbEl('label', {}, votable, ' Make all edits votable.')], ['', submit]);
+
+    const visible = () => [...inputs].filter(input => input.isConnected && input.offsetParent);
+    const changed = () => new Map(visible()
+        .filter(input => input.value !== current.get(input.dataset.gid))
+        .map(input => [input.dataset.gid, input.value]));
+    function update() {
+        for (const input of inputs) input.classList.toggle('mbtb-changed', input.value !== current.get(input.dataset.gid));
+        submit.disabled = !changed().size;
+    }
+    all.addEventListener('input', () => {
+        visible().forEach(input => { input.value = all.value; });
+        update();
     });
-    async function load() {
+
+    async function show() {
+        submit.disabled = true;
         const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
-        if (!current.size) {
-            current = new Map(release.media.flatMap(medium => medium.tracks || [])
-                .map(track => [track.recording.id, track.recording.disambiguation || '']));
-        }
+        current ||= new Map(release.media.flatMap(medium => medium.tracks || [])
+            .map(track => [track.recording.id, track.recording.disambiguation || '']));
+        if (tool.panel.hidden || stop) return;
+        stop = mbtbEachTrackRow(({ recording, link }) => {
+            const input = mbtbEl('input', { className: 'recording-comment', type: 'text' });
+            input.dataset.gid = recording;
+            input.value = current.get(recording) || '';
+            input.addEventListener('input', update);
+            (link.closest('span.mp, span.name-variation') || link).after(input);
+            inputs.add(input);
+        });
         update();
     }
-    const targets = () => {
-        const ticked = mbtbTicks.ticked();
-        const value = field.value.trim();
-        return (ticked.length ? ticked : [...current.keys()]).filter(gid => current.get(gid) !== value);
-    };
-    function update() {
-        const count = field.value.trim() ? targets().length : 0;
-        mbtbWord(submit, count ? `Apply to ${count}` : 'Apply');
-        submit.disabled = !count;
+    function hide() {
+        stop?.();
+        stop = null;
+        inputs.forEach(input => input.remove());
+        inputs.clear();
+        all.value = '';
     }
     async function send() {
-        const value = field.value.trim();
-        const gids = targets();
-        if (!value || !gids.length) return;
+        const edits = changed();
+        if (!edits.size) return;
         submit.disabled = true;
-        tool.setStatus('…');
-        await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, comment: value })),
-            mbtbNote('', `Changed: the disambiguation of ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} to “${value}”`, MBTB_SCRIPT_URL));
-        gids.forEach(gid => current.set(gid, value));
-        mbtbRecCache.put(Object.fromEntries(gids.map(gid => [gid, [value]])), 'd');
-        for (const { recording, link, cell } of mbtbTrackRows()) {
-            if (!gids.includes(recording)) continue;
-            let comment = cell.querySelector('.mbtb-comment');
-            if (!comment) {
-                comment = mbtbEl('span', { className: 'comment mbtb-comment' });
-                (link.closest('span.mp, span.name-variation') || link).after(' ', comment);
-            }
-            comment.textContent = `(${value})`;
-        }
+        tool.setStatus('Submitting...');
+        const url = `${location.origin}/release/${MBTB_RELEASE_ID}`;
+        await mbtbCreateEdits([...edits].map(([gid, comment]) => ({ edit_type: 72, to_edit: gid, comment })),
+            mbtbNote(note.value, `Changed: the disambiguation of ${edits.size} recording(s) of ${url}`, MBTB_SCRIPT_URL),
+            votable.checked);
+        edits.forEach((value, gid) => current.set(gid, value));
+        mbtbRecCache.put(Object.fromEntries([...edits].map(([gid, value]) => [gid, [value]])), 'd');
         update();
-        tool.setStatus(`${gids.length} submitted`, 'ok');
+        tool.setStatus(`${edits.size} submitted`, 'ok');
     }
 })();
 
@@ -24951,12 +24961,12 @@ const mbtbTicks = (() => {
     if (rgMatch) return releaseGroupList(rgMatch[1].toLowerCase());
     if (!MBTB_RELEASE_ID) return;
 
-    const remoteInput = mbtbEl('input', { type: 'text', placeholder: 'Other release link',
+    const remoteInput = mbtbEl('input', { type: 'text',
         title: 'Link or MBID of the other release (…/disc/2 for one disc)' });
-    const mergeAll = mbtbIconButton('magnet', 'Merge', 'Merge these recordings; merges cannot be undone', () => runAll());
+    const mergeAll = mbtbFormButton('Merge', 'Merge these recordings; merges cannot be undone', () => runAll());
     mergeAll.disabled = true;
     const ticks = mbtbTicks.use({ onChange: () => count() });
-    const tool = mbtbTrackBar({ icon: 'magnet', label: 'Merge recordings', order: 4,
+    const tool = mbtbTrackBar({ label: 'Merge recordings', order: 4,
         title: 'Merge this release\'s recordings with another release\'s',
         onOpen: () => {
             ticks.open();
@@ -24964,7 +24974,7 @@ const mbtbTicks = (() => {
             if (remote) pair();
         },
         onClose: () => { clearRows(); mbtbTicks.setAll(false); ticks.close(); } });
-    tool.set(remoteInput, mergeAll);
+    tool.set(['Other release link:', remoteInput], ['', mergeAll]);
 
     let local = null, remote = null, remoteDisc = 0, stopRows = null;
     const pairs = new Map(); // local track gid -> pair
