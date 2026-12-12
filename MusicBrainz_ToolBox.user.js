@@ -1263,7 +1263,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         function getReleaseEventFieldset() {
             return [...document.querySelectorAll('fieldset')].find(fieldset => {
                 const legend = fieldset.querySelector(':scope > legend');
-                return legend && legend.textContent.trim() === 'Release event';
+                return legend?.firstChild?.textContent.trim() === 'Release event'; // own text: buttons sit after it
             }) || null;
         }
     
@@ -1420,7 +1420,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         function getFieldset() {
             return [...document.querySelectorAll('fieldset')].find(fieldset => {
                 const legend = fieldset.querySelector(':scope > legend');
-                return legend && legend.textContent.trim() === 'Release event';
+                return legend?.firstChild?.textContent.trim() === 'Release event'; // own text: buttons sit after it
             });
         }
     
