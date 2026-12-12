@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.209
+// @version      1.0.210
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2835,7 +2835,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const SCRIPT_NAME = 'MusicBrainz - Tracklist vs Recording';
         const SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const STYLE_ID = 'mb-tracklist-vs-recording-style';
-        const DIFF_ROW_CLASS = 'mb-tracklist-vs-recording-diff-row';
+        // The recording's differing value sits beside its field, never on its own row.
+        const HAS_DIFF = 'mbtb-has-diff';
         const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
         const watchedTracks = new WeakSet();
         const artistEntityCache = new Map();
@@ -2862,7 +2863,21 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         }
     
         function installStyle() {
-            // Shared Toolbox CSS supplies layout only; visual styling is native MusicBrainz.
+            const style = document.createElement('style');
+            style.textContent = `
+                /* MusicBrainz's 36px number box cuts three-digit track numbers. */
+                #release-editor input.pos { field-sizing: content; width: auto; min-width: 36px; padding-left: 3px; padding-right: 3px; }
+                #release-editor td.${HAS_DIFF} { white-space: nowrap; }
+                /* Field and recording value both show in full: the column widens. */
+                #release-editor tr.track td.artist { min-width: 22em; }
+                #release-editor tr.track td.icon { white-space: nowrap; }
+                #release-editor td.${HAS_DIFF} > input.track-name { display: inline-block; field-sizing: content; width: auto !important; min-width: 16em; vertical-align: middle; }
+                #release-editor td.${HAS_DIFF}:has(> .mb-tvr-diff) > .autocomplete2 { display: inline-block; width: 65% !important; vertical-align: middle; }
+                #release-editor tr.track td.artist:has(> .mb-tvr-diff) { min-width: 30em; }
+                #release-editor td.${HAS_DIFF} > .mb-tvr-diff { display: inline-flex; margin-left: .4em; vertical-align: middle; }
+                /* Only an extremely long value is shortened (full in its tooltip). */
+                #release-editor td.${HAS_DIFF} .mb-tvr-value { max-width: 34em; }`;
+            document.head.append(style);
         }
 
         function appendScriptLinkToEditNote(what) {
@@ -3093,36 +3108,23 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             };
         }
     
-        function removeDiffRow(track) {
-            const row = document.querySelector(
-                `tr.${DIFF_ROW_CLASS}[data-track-id="${CSS.escape(String(track?.elementID || ''))}"]`
-            );
-            row?.remove();
+        function clearDiff(cell) {
+            cell.querySelector(':scope > .mb-tvr-diff')?.remove();
+            cell.classList.remove(HAS_DIFF);
         }
-    
-        function createDiffRow(track, trackRow) {
-            const diffRow = document.createElement('tr');
-            diffRow.className = 'track ' + DIFF_ROW_CLASS;
-            diffRow.dataset.trackId = String(track.elementID || '');
 
-            const reorder = document.createElement('td');
-            reorder.className = 'reorder';
-            const position = document.createElement('td');
-            position.className = 'position';
-            const title = document.createElement('td');
-            title.className = 'title mb-tvr-diff-cell mb-tvr-title-cell';
-            const artist = document.createElement('td');
-            artist.className = 'artist mb-tvr-diff-cell mb-tvr-artist-cell';
-            const length = document.createElement('td');
-            length.className = 'length';
-            const icon = document.createElement('td');
-            icon.className = 'icon';
-    
-            diffRow.append(reorder, position, title, artist, length, icon);
-            trackRow.insertAdjacentElement('afterend', diffRow);
-            return diffRow;
+        function removeDiffRow(track) {
+            document.getElementById(track?.elementID)?.querySelectorAll(`td.${HAS_DIFF}`).forEach(clearDiff);
         }
-    
+
+        function showDiff(cell, ...parts) {
+            const wrapper = document.createElement('span');
+            wrapper.className = 'mb-tvr-diff';
+            wrapper.append(...parts);
+            cell.classList.add(HAS_DIFF);
+            cell.appendChild(wrapper);
+        }
+
         function valueSpan(text, className, title) {
             const span = document.createElement('span');
             span.className = `mb-tvr-value ${className}`;
@@ -3142,20 +3144,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         }
     
         function renderTitleDiff(track, cell, recording) {
-            cell.textContent = '';
+            clearDiff(cell);
             if (!titleDiffers(track)) return false;
     
-            const currentTitle = trackTitle(track);
             const sourceTitle = recordingTitle(recording);
-            const wrapper = document.createElement('div');
-            wrapper.className = 'mb-tvr-diff';
-    
-            const current = valueSpan(
-                currentTitle,
-                'mb-tvr-track-value',
-                'Current tracklist title: ' + (currentTitle || '[empty]')
-            );
-    
+
             const button = replaceButton(
                 'Replace tracklist title with recording title',
                 () => {
@@ -3171,26 +3164,16 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 'Recording title: ' + (sourceTitle || '[empty]')
             );
     
-            wrapper.append(current, button, source);
-            cell.appendChild(wrapper);
+            showDiff(cell, button, source);
             return true;
         }
     
         function renderArtistDiff(track, cell, recording) {
-            cell.textContent = '';
+            clearDiff(cell);
             if (!artistDiffers(track)) return false;
     
-            const currentText = artistCreditText(track.artistCredit);
             const sourceText = artistCreditText(recording?.artistCredit);
-            const wrapper = document.createElement('div');
-            wrapper.className = 'mb-tvr-diff';
-    
-            const current = valueSpan(
-                currentText,
-                'mb-tvr-track-value',
-                'Current tracklist artist credit: ' + (currentText || '[empty]')
-            );
-    
+
             const button = replaceButton(
                 'Replace tracklist artist credit with recording artist credit',
                 async () => {
@@ -3220,8 +3203,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 'Recording artist credit: ' + (sourceText || '[empty]')
             );
     
-            wrapper.append(current, button, source);
-            cell.appendChild(wrapper);
+            showDiff(cell, button, source);
             return true;
         }
     
@@ -3248,23 +3230,13 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 return;
             }
     
-            let diffRow = document.querySelector(
-                `tr.${DIFF_ROW_CLASS}[data-track-id="${CSS.escape(String(track.elementID))}"]`
-            );
-    
-            if (!diffRow) {
-                diffRow = createDiffRow(track, trackRow);
-            } else if (diffRow.previousElementSibling !== trackRow) {
-                trackRow.insertAdjacentElement('afterend', diffRow);
-            }
-    
-            const titleCell = diffRow.querySelector('.mb-tvr-title-cell');
-            const artistCell = diffRow.querySelector('.mb-tvr-artist-cell');
-    
-            renderTitleDiff(track, titleCell, recording);
-            renderArtistDiff(track, artistCell, recording);
+            const titleCell = trackRow.querySelector(':scope > td.title');
+            const artistCell = trackRow.querySelector(':scope > td.artist');
+
+            if (titleCell) renderTitleDiff(track, titleCell, recording);
+            if (artistCell) renderArtistDiff(track, artistCell, recording);
         }
-    
+
         function watchObservable(observable, track) {
             if (typeof observable?.subscribe !== 'function') return;
             observable.subscribe(() => {
@@ -3298,39 +3270,24 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return tracks;
         }
     
-        function removeOrphanRows(liveTrackIds) {
-            for (const row of document.querySelectorAll(`tr.${DIFF_ROW_CLASS}`)) {
-                if (!liveTrackIds.has(row.dataset.trackId || '')) {
-                    row.remove();
-                }
-            }
-        }
-    
         function scan() {
             if (matcherActive()) return;
 
-            const tracks = releaseTracks();
-            const liveTrackIds = new Set();
-
-            for (const track of tracks) {
-                if (track?.elementID) liveTrackIds.add(String(track.elementID));
-
+            for (const track of releaseTracks()) {
                 const newlyWatched = watchTrack(track);
                 if (newlyWatched || !track?.elementID) continue;
 
+                // Restore only a missing difference after MusicBrainz rebuilt
+                // the row. What is shown is never repainted on a timer.
                 const trackRow = document.getElementById(track.elementID);
-                const diffRow = document.querySelector(
-                    `tr.${DIFF_ROW_CLASS}[data-track-id="${CSS.escape(String(track.elementID))}"]`
-                );
-
-                // Restore only a missing discrepancy row after MusicBrainz rebuilt
-                // the Tracklist DOM. Existing rows are never repainted on a timer.
-                if (trackRow && !diffRow && (titleDiffers(track) || artistDiffers(track))) {
+                // Each field on its own: the artist field renders later and
+                // drops what was added to it before that.
+                const missing = (cell, differs) => trackRow?.querySelector(`:scope > td.${cell}`)
+                    && !trackRow.querySelector(`:scope > td.${cell} > .mb-tvr-diff`) && differs(track);
+                if (missing('title', titleDiffers) || missing('artist', artistDiffers)) {
                     renderTrack(track);
                 }
             }
-
-            removeOrphanRows(liveTrackIds);
         }
 
         function start() {
@@ -3338,7 +3295,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             scan();
 
             // Low-frequency model discovery only. Do not observe the Tracklist DOM:
-            // this script inserts rows itself and a subtree observer self-triggers.
+            // this script adds to rows itself and a subtree observer self-triggers.
             if (!scanTimer) {
                 scanTimer = window.setInterval(scan, 1500);
             }
@@ -7094,7 +7051,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return;
         }
     
-        const IS_RELEASE_PAGE = /^\/release\/[0-9a-f-]{36}\/?$/i.test(location.pathname);
+        const IS_RELEASE_PAGE = /^\/release\/[0-9a-f-]{36}(?:\/disc\/\d+)?\/?$/i.test(location.pathname);
         const IS_RELEASE_EDITOR = /^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname);
         const DUPLICATE_CLASS = 'mb-duplicate-recording';
         const UNLINKED_CLASS = 'mb-unlinked-recording';
@@ -10607,8 +10564,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 style.textContent = [
                     'th.' + HEAD_CLASS + ' { white-space: nowrap; }',
                     'td.' + CELL_CLASS + ' { white-space: normal; min-width: 20px; }',
-                    // At most REL_COLUMNS logos on a line; fewer when the table is crowded.
-                    'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: flex; flex-wrap: wrap; max-width: ' + (REL_COLUMNS * 20) + 'px; }',
+                    // One line of logos; only a crowded table wraps them, REL_COLUMNS to a line.
+                    'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: flex; }',
+                    'table.mbtb-squeeze td.' + CELL_CLASS + ' .mbtb-rel-grid { flex-wrap: wrap; max-width: ' + (REL_COLUMNS * 20) + 'px; }',
                     // Crowded tables must not stack the logos one per line.
                     'td.' + CELL_CLASS + ' .mbtb-rel-grid:has(> :nth-child(2)) { min-width: 40px; }',
                     'td.' + CELL_CLASS + ' .mbtb-rel-grid:has(> :nth-child(7)) { min-width: 60px; }',
@@ -22127,7 +22085,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     const VARIOUS = '89ad4ac3-39f7-470e-963a-56509c546377';
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})(\/edit)?\/?$/);
+    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})(?:\/disc\/\d+|(\/edit))?\/?$/);
 
     // A submitted editor lands on the release page: tell the opener.
     if (release && !release[2] && sessionStorage.getItem('mbtb-wrong-submitting') === release[1]) {
@@ -23561,7 +23519,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 // "Paste credits" in any artist credit editor. Credits are read from the page
 // (credited names and join phrases as shown).
 (() => {
-    if (!MBTB_ON_MB || !/^\/(?:release\/[0-9a-f-]{36}\/?|artist\/[0-9a-f-]{36}(?:\/[a-z-]+)?\/?)$/i.test(location.pathname)) return;
+    if (!MBTB_ON_MB || !/^\/(?:release\/[0-9a-f-]{36}(?:\/disc\/\d+)?\/?|artist\/[0-9a-f-]{36}(?:\/[a-z-]+)?\/?)$/i.test(location.pathname)) return;
     const entities = new Map();
     const entity = gid => {
         if (!entities.has(gid)) {
@@ -23970,11 +23928,11 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const tabList = tabs?.querySelector(':scope > ul.tabs');
 
     const style = document.createElement('style');
-    // MusicBrainz's sidebar is 218px wide, mostly empty beside its short lines:
-    // narrower, so the page gets the room.
+    // MusicBrainz's sidebar is 218px wide; a little narrower (still fitting
+    // "Born: date (age)" on one line), so the page gets the room.
     style.textContent = `.mbtb-hidden { display: none !important; }
-        #page #sidebar { width: 170px; }
-        #page #sidebar .cover-art img, #page #sidebar .event-art img, #page #sidebar .picture img { max-width: 170px; }`;
+        #page #sidebar { width: 200px; }
+        #page #sidebar .cover-art img, #page #sidebar .event-art img, #page #sidebar .picture img { max-width: 200px; }`;
     document.head.append(style);
 
     // Section start: its key; null for an element that continues the section.
@@ -25025,7 +24983,7 @@ const mbtbTicks = (() => {
     }
 
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
-    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})\/?$/i)?.[1];
+    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})(?:\/disc\/\d+)?\/?$/i)?.[1];
     if (!release) return;
     const query = new URLSearchParams(location.search);
     const seeded = query.get('mbtb-isrc') === '1';
@@ -26167,7 +26125,10 @@ const mbtbTicks = (() => {
             if (field === 'd') {
                 // The recording's disambiguation, which the tracklist itself does not show.
                 if (values[0] && !pair.title?.querySelector('.mbtb-comment')) {
-                    pair.title?.append(' ', mbtbEl('span', { className: 'comment mbtb-comment' }, `(${values[0]})`));
+                    const comment = mbtbEl('span', { className: 'comment mbtb-comment' }, `(${values[0]})`);
+                    // Beside the title, not under "Recording artist" or credits.
+                    const below = pair.title?.querySelector(':scope > div, :scope > dl');
+                    if (below) below.before(' ', comment); else pair.title?.append(' ', comment);
                 }
                 continue;
             }
@@ -31422,7 +31383,7 @@ function __bpMbGmXmlhttpRequest(details) {
         }
         return;
     }
-    const releaseMbid = location.pathname.match(new RegExp('^/release/(' + UUID_PART + ')/?$', 'i'))?.[1];
+    const releaseMbid = location.pathname.match(new RegExp('^/release/(' + UUID_PART + ')(?:/disc/\\d+)?/?$', 'i'))?.[1];
     if (!releaseMbid) return;
 
     // MusicBrainz "purchase for download" URL relationship type per entity type.
