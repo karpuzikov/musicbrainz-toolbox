@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.183
+// @version      1.0.184
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -226,6 +226,8 @@ const mbtbUi = (() => {
             div.tabs.mbtb-tools > ul.tabs > li { float: none; position: relative; display: flex; align-items: center; }
             div.tabs.mbtb-tools > ul.tabs > li.mbtb-tools-label { padding: 3px 6px 3px 0; opacity: .7; font-size: 12px; }
             div.tabs.mbtb-tools > ul.tabs > li[hidden] { display: none; }
+            #sidebar .mbtb-status { display: block; font-size: 11px; }
+            #sidebar .mbtb-status:empty { display: none; }
             ul.tabs .mbtb-status { padding: 0 6px 0 2px; font-size: 11px; white-space: nowrap; }
             ul.tabs .mbtb-status:empty { display: none; }
             ul.tabs .mbtb-status.mbtb-ok { color: #080; }
@@ -310,8 +312,25 @@ const mbtbUi = (() => {
         });
         return list;
     }
-    // One script function: a tab, with an inline status and an optional
-    // dropdown panel. Lower `order` comes first; a `keep` panel stays open.
+    // MusicBrainz's own list of page actions: the sidebar's "Editing" links, or
+    // under "Raw edit data for this edit" on an edit page.
+    function sidebarList() {
+        const sidebar = document.querySelector('#sidebar');
+        if (!sidebar) return null;
+        const own = sidebar.querySelector('ul.mbtb-side') || sidebar.querySelector('h2.editing + ul.links');
+        if (own) return own;
+        addStyle();
+        const made = mbtbEl('ul', { className: 'links mbtb-side' });
+        const raw = sidebar.querySelector('a[href$="/data"]');
+        // Beside a plain link it is a plain link too: no bullet, no indent.
+        if (raw) made.style.cssText = 'list-style:none;margin:0;padding:0';
+        if (raw) (raw.closest('p') || raw).after(made);
+        else sidebar.append(mbtbEl('h2', { className: 'editing' }, 'Editing'), made);
+        return made;
+    }
+    // One script function: a sidebar link with its status under it. One with a
+    // panel of controls (or on a page without a sidebar) is a tab instead.
+    // Lower `order` comes first; a `keep` panel stays open.
     function tool({ label, title = '', order = 50, onClick = null, panel = false, keep = false, onOpen = null, onClose = null, detached = false }) {
         // detached: no tab on the ToolBox line; only its window, opened by the caller's own button.
         const ul = detached ? (() => {
@@ -319,7 +338,7 @@ const mbtbUi = (() => {
             const host = mbtbEl('ul', { className: 'tabs mbtb-host', style: 'position:static;height:0;margin:0;padding:0;border:0;list-style:none;overflow:visible' });
             document.body.append(host);
             return host;
-        })() : line();
+        })() : (!panel && sidebarList()) || line();
         const link = mbtbEl('a', { href: '#', title }, label);
         const status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
         const item = mbtbEl('li', { dataset: keep ? { order, sticky: '1' } : { order } }, link, status);
@@ -808,8 +827,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 border-radius: 6px;
             }
             /* Inline in the release list's heading ("Album"), never a row of its own. */
-            #mb-barcode-checker-block { font-size: 12px; font-weight: normal; margin-left: 1em; white-space: nowrap; }
-            #mb-barcode-checker-block .styled-button { display: inline-block; margin: 0 .3em 0 0; padding: 1px 6px; float: none; }
+            #sidebar #mb-barcode-checker-status { display: block; }
             #mb-barcode-checker-status { font-size: 90%; white-space: normal; }
         `;
         document.head.appendChild(style);
@@ -23958,35 +23976,12 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     document.head.append(style);
 }
 
-// Right sidebar: every section can be shown or hidden. The site's own
-// Editing, Subscriptions and ListenBrainz links become tabs on its tabs line,
-// at the right (a tab that is already there is not repeated); other scripts'
-// boxes and buttons go to the ToolBox line under it. When nothing is left in
+// Right sidebar: every section can be shown or hidden. When nothing is left in
 // the sidebar, the main content takes the full page width.
 (() => {
     if (!MBTB_ON_MB) return;
     const sidebar = document.querySelector('#sidebar');
     if (!sidebar) return;
-    const MOVED = new Set(['buttons', 'editing', 'subscriptions']);
-    // The site's own links, shown as buttons with its own words: [address, icon, word, kind].
-    const ACTIONS = [
-        [/release-group\/(?:create|add)/, 'releaseGroup', 'Release group', 'add'],
-        [/release\/add(?![-\w])/, 'release', 'Release', 'add'],
-        [/recording\/(?:create|add)/, 'recording', 'Recording', 'add'],
-        [/work\/(?:create|add)/, 'work', 'Work', 'add'],
-        [/event\/(?:create|add)/, 'event', 'Event', 'add'],
-        [/\/split/, 'group', 'Split artist'],
-        [/annotation/, 'edit'],
-        [/merge/, 'magnet'],
-        [/open_edits/, 'openEdits'],
-        [/\/edits/, 'history'],
-        [/subscriptions\/[a-z_-]+\/add/, 'tick'],
-        [/subscriptions\/[a-z_-]+\/remove/, 'delete'],
-        [/\/subscribers/, 'person'],
-        [/cover-art|event-art/, 'picture'],
-        [/collection/, 'collection'],
-        [/\/(?:delete|remove)/, 'delete'],
-    ];
     const KNOWN = new Set(['additional-details', 'labels', 'release-events', 'rating', 'reviews',
         'external-links', 'editing', 'subscriptions', 'collections']);
     // Scripts whose functions ToolBox has now (their boxes would repeat them).
@@ -23995,14 +23990,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const tabList = tabs?.querySelector(':scope > ul.tabs');
 
     const style = document.createElement('style');
-    style.textContent = `
-        .mbtb-hidden { display: none !important; }
-        /* The links follow the page's name and its type line: no row, no menu. */
-        h1.mbtb-has-actions { display: inline-block; vertical-align: middle; }
-        span.mbtb-actions { display: inline; margin-left: 10px; font-size: 11px; font-weight: normal; line-height: 2; }
-        span.mbtb-actions > a.styled-button.mbtb-mini { display: inline-flex; margin: 0 3px 0 0; }
-        span.mbtb-actions > .mbtb-add-mark { display: inline-flex; align-items: center; gap: 3px; margin-right: 4px;
-            vertical-align: middle; opacity: .8; }`;
+    style.textContent = '.mbtb-hidden { display: none !important; }';
     document.head.append(style);
 
     // Section start: its key; null for an element that continues the section.
@@ -24023,74 +24011,6 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     tabList?.querySelectorAll(':scope > li > a, :scope > li > span > a').forEach(link => {
         if (unwanted(link)) link.closest('li').classList.add('mbtb-hidden');
     });
-    // The site's own link as a button beside the page heading, in section order.
-    const ORDER = { editing: 2, subscriptions: 3, buttons: 4 };
-    const tabPaths = new Set([...(tabList?.querySelectorAll('a[href]') || [])]
-        .map(a => new URL(a.href, location.href).pathname.replace(/\/$/, '')));
-    const heading = document.querySelector('#content > [class*="header"], #content > h1');
-    const name = heading?.matches('h1') ? heading : heading?.querySelector(':scope > h1');
-    const typeLine = heading?.querySelector(':scope > p.subheader');
-    // "Add" links follow the name; the others follow the type line under it.
-    function actions(add) {
-        const key = add ? 'add' : 'other';
-        let host = document.querySelector(`span.mbtb-actions[data-kind="${key}"]`);
-        if (host) return host;
-        host = mbtbEl('span', { className: 'mbtb-actions', dataset: { kind: key } });
-        if (add) {
-            host.append(mbtbEl('span', { className: 'mbtb-add-mark' }, mbtbIconImg('add', 12, 'Add'), 'Add'));
-            name.classList.add('mbtb-has-actions');
-            name.after(host);
-        } else if (typeLine) typeLine.append(host);
-        else if (name) name.after(host);
-        else tabs?.before(host);
-        return host;
-    }
-    function place(item) {
-        const host = actions(item.dataset.kind === 'add' && Boolean(name));
-        const after = [...host.querySelectorAll(':scope > a')].find(a => Number(a.dataset.group) > Number(item.dataset.group));
-        host.insertBefore(item, after || null);
-    }
-    function nativeTab(link, group) {
-        mbtbUi.addStyle();
-        if (unwanted(link)) { link.classList.add('mbtb-hidden'); return null; }
-        let path = '';
-        try { path = new URL(link.href, location.href).pathname.replace(/\/$/, ''); } catch { /* keep */ }
-        if (path && tabPaths.has(path) && link.getAttribute('href') !== '#') return null;
-        tabPaths.add(path);
-        const href = link.getAttribute('href') || '';
-        const [, icon, word, kind] = ACTIONS.find(([pattern]) => pattern.test(href)) || [];
-        const text = link.textContent.trim();
-        link.title = text;
-        link.className = `${link.className} styled-button mbtb-mini`.trim();
-        link.replaceChildren(...(icon ? [mbtbIconImg(icon, 12)] : []), mbtbEl('span', {}, word || text));
-        link.dataset.group = ORDER[group] || 9;
-        link.dataset.kind = kind || '';
-        place(link);
-        return link;
-    }
-    function moveLinks(list, key) {
-        list.querySelectorAll(':scope > li > a[href]').forEach(link => nativeTab(link, key));
-        list.classList.add('mbtb-hidden');
-    }
-
-    // Another script's box or button: one tab on the ToolBox line.
-    function foreign(element) {
-        if (REPLACED.some(selector => element.matches(selector))) {
-            element.classList.add('mbtb-hidden');
-            return;
-        }
-        const text = (element.querySelector('h1, h2, h3, h4, strong, b')?.textContent || element.textContent || '')
-            .trim().split('\n')[0].trim().replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 40) || 'Script';
-        if (element.matches('a, button, input[type="button"]')) {
-            mbtbUi.tool({ label: text || element.value, title: element.title, order: 90,
-                onClick: () => element.click() });
-            element.classList.add('mbtb-hidden');
-            return;
-        }
-        const tool = mbtbUi.tool({ label: `${text} ▾`, order: 90, panel: true });
-        tool.panel.append(element);
-    }
-
     const sectionOf = new WeakMap();
     function apply() {
         let current = null;
@@ -24104,11 +24024,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             }
             current = key;
             if (!mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
-            if (!MOVED.has(key) || !(name || tabs) || element.classList.contains('mbtb-hidden')) continue;
-            if (element.tagName === 'H2') { element.classList.add('mbtb-hidden'); continue; }
-            if (element.matches('ul.links')) moveLinks(element, key);
-            else if (element.matches('a.listenbrainz-button')) nativeTab(element, 'buttons');
-            else foreign(element);
+            if (REPLACED.some(selector => element.matches(selector))) element.classList.add('mbtb-hidden');
         }
         const visible = [...sidebar.children].some(element => !element.classList.contains('mbtb-hidden')
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
