@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.208
+// @version      1.0.209
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23832,8 +23832,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     })().catch(error => { status.textContent = 'Repeatable edits: ' + error.message; });
 })();
 })();
-// Page layout settings: the userscript manager's menu lists them with ☑/☐
-// like other MusicBrainz scripts; clicking one switches it and reloads.
+// Page layout settings: checkboxes on MusicBrainz's preferences page; the
+// userscript manager's menu has one entry that opens them.
 // Sidebar sections have their own settings on release pages, where the
 // release's data (cover art, information, labels, events) stays by default.
 const MBTB_IS_RELEASE_PAGE = /^\/release\/[0-9a-f-]{36}(?:\/|$)/i.test(location.pathname);
@@ -23843,46 +23843,79 @@ const MBTB_LAYOUT_SETTINGS = [
     ['wikipedia', 'Wikipedia extract', false],
     ['compact-header', 'Compact header: logo icon, menus on one line; language, About us, Products, Documentation and footer on the main page only', true],
     ['acoustid-check', 'Recording Fingerprints page: compare AcoustIDs, mark the ones that stick out', true],
-    ['isrc-acoustid', 'Release pages: ISRC and AcoustID columns in the tracklist (kept for a week)', true],
-    ['compact-release', 'Release pages: Credits behind one show button', true],
+    ['isrc-acoustid', 'ISRC and AcoustID columns in release tracklists (kept for a week)', true],
+    ['compact-release', 'Release credits behind one show button', true],
     ['hide-tabs', 'Hide the Tags, Change data quality, View annotation history and Play on ListenBrainz tabs', true],
     ['link-icons', 'External links as site icons (sidebar and Relationships)', true],
-    ['sidebar:buttons', 'Play on ListenBrainz (tabs line) and other scripts\' boxes (ToolBox line)', true, true],
+    ['sidebar:buttons', 'Play on ListenBrainz and other scripts\' boxes', true, true],
     ['sidebar:editing', 'Editing links as tabs', true, true],
     ['sidebar:subscriptions', 'Subscriptions links as tabs', true, true],
-    ['sidebar:cover-art', 'Sidebar: Cover art', true, true],
-    ['sidebar:information', 'Sidebar: Information', true, true],
-    ['sidebar:additional-details', 'Sidebar: Additional details', true, true],
-    ['sidebar:labels', 'Sidebar: Labels', true, true],
-    ['sidebar:release-events', 'Sidebar: Release events', true, true],
-    ['sidebar:rating', 'Sidebar: Rating', false, false],
-    ['sidebar:reviews', 'Sidebar: Reviews', true, false],
-    ['sidebar:tags', 'Sidebar: Tags', false, false],
-    ['sidebar:external-links', 'Sidebar: External links', true, false],
-    ['sidebar:collections', 'Sidebar: Collections', false, false],
-    ['sidebar:lastupdate', 'Sidebar: Last updated', true, false],
-    ['sidebar:other', 'Sidebar: other sections', true, false],
+    ['sidebar:cover-art', 'Cover art', true, true],
+    ['sidebar:information', 'Information', true, true],
+    ['sidebar:additional-details', 'Additional details', true, true],
+    ['sidebar:labels', 'Labels', true, true],
+    ['sidebar:release-events', 'Release events', true, true],
+    ['sidebar:rating', 'Rating', false, false],
+    ['sidebar:reviews', 'Reviews', true, false],
+    ['sidebar:tags', 'Tags', false, false],
+    ['sidebar:external-links', 'External links', true, false],
+    ['sidebar:collections', 'Collections', false, false],
+    ['sidebar:lastupdate', 'Last updated', true, false],
+    ['sidebar:other', 'Other sections', true, false],
 ];
 // Release and release group pages share the sidebar settings and defaults.
 function mbtbSidebarPage() {
     return MBTB_IS_RELEASE_PAGE || /^\/release-group\/[0-9a-f-]{36}\/?$/i.test(location.pathname);
 }
-function mbtbLayoutSettingKey(key) {
-    return mbtbSidebarPage() && key.startsWith('sidebar:') ? `layout:release:${key}` : `layout:${key}`;
+function mbtbLayoutSettingKey(key, release = mbtbSidebarPage()) {
+    return release && key.startsWith('sidebar:') ? `layout:release:${key}` : `layout:${key}`;
 }
-function mbtbLayoutSetting(key) {
+function mbtbLayoutSetting(key, release = mbtbSidebarPage()) {
     const known = MBTB_LAYOUT_SETTINGS.find(([name]) => name === key);
-    const fallback = known ? (mbtbSidebarPage() && known.length > 3 ? known[3] : known[2]) : false;
-    return Boolean(GM_getValue(mbtbLayoutSettingKey(key), fallback));
+    const fallback = known ? (release && known.length > 3 ? known[3] : known[2]) : false;
+    return Boolean(GM_getValue(mbtbLayoutSettingKey(key, release), fallback));
 }
-if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_registerMenuCommand === 'function') {
-    for (const [key, label] of MBTB_LAYOUT_SETTINGS) {
-        const where = mbtbSidebarPage() && key.startsWith('sidebar:') ? 'Release and release group pages: ' : '';
-        GM_registerMenuCommand(`${mbtbLayoutSetting(key) ? '☑' : '☐'} ${where}${label}`, () => {
-            GM_setValue(mbtbLayoutSettingKey(key), !mbtbLayoutSetting(key));
-            location.reload();
-        }, { autoClose: true });
+if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) {
+    if (typeof GM_registerMenuCommand === 'function') {
+        GM_registerMenuCommand('Settings', () => location.assign('/account/preferences#mbtb-settings'), { autoClose: true });
     }
+    if (location.pathname === '/account/preferences') mbtbSettingsSection();
+}
+// A "ToolBox" part under the site's own preferences, in the same markup.
+// Each tick is saved at once, without the site's Save button.
+function mbtbSettingsSection() {
+    const form = document.querySelector('#page form');
+    if (!form) return;
+    const make = (tag, props, ...children) => {
+        const element = Object.assign(document.createElement(tag), props);
+        element.append(...children);
+        return element;
+    };
+    const box = (key, release) => {
+        const input = make('input', { type: 'checkbox', checked: mbtbLayoutSetting(key, release) });
+        input.addEventListener('change', () => GM_setValue(mbtbLayoutSettingKey(key, release), input.checked));
+        return input;
+    };
+    const rows = keys => keys.map(key => make('div', { className: 'row no-label' },
+        make('label', { className: 'inline' }, box(key, false), ' ',
+            MBTB_LAYOUT_SETTINGS.find(([name]) => name === key)[1])));
+    const sidebar = MBTB_LAYOUT_SETTINGS.filter(([key]) => key.startsWith('sidebar:'));
+    const column = text => make('th', { textContent: text, style: 'padding: 0 1.5em 4px 0; text-align: left;' });
+    const cell = (...children) => make('td', { style: 'padding: 1px 1.5em 1px 0;' }, ...children);
+    const section = make('div', { id: 'mbtb-settings' },
+        make('h2', { textContent: 'ToolBox' }),
+        make('p', { textContent: 'Saved as you tick. Open pages show the change after a reload.' }),
+        make('fieldset', {}, make('legend', { textContent: 'Pages' }),
+            ...rows(['compact-header', 'pencils', 'link-icons', 'hide-tabs', 'wikipedia'])),
+        make('fieldset', {}, make('legend', { textContent: 'Releases and recordings' }),
+            ...rows(['isrc-acoustid', 'compact-release', 'acoustid-check'])),
+        make('fieldset', {}, make('legend', { textContent: 'Sidebar' }),
+            make('table', {},
+                make('thead', {}, make('tr', {}, column('Releases and release groups'), column('Other pages'), column('Show'))),
+                make('tbody', {}, ...sidebar.map(([key, label]) =>
+                    make('tr', {}, cell(box(key, true)), cell(box(key, false)), cell(label)))))));
+    form.after(section);
+    if (location.hash === '#mbtb-settings') section.scrollIntoView();
 }
 
 // MusicBrainz's own icon class for a link's site ("discogs-favicon", ...),
