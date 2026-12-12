@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.198
+// @version      1.0.199
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -654,6 +654,22 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 },
             });
         });
+    }
+
+    // MusicBrainz lookups made from other sites are cached, "not found" too.
+    // Coming back to the tab asks again only after the user clicked one of the
+    // script's buttons there (to add or link the release). Call the returned
+    // function on return: true once after such a click.
+    function __mbToolBoxClickFlag(selector) {
+        let clicked = false;
+        const mark = event => { if (event.target.closest?.(selector)) clicked = true; };
+        document.addEventListener('click', mark, true);
+        document.addEventListener('auxclick', mark, true);
+        return () => {
+            const was = clicked && document.visibilityState === 'visible';
+            if (was) clicked = false;
+            return was;
+        };
     }
 
     let __mbToolBoxAppleTokenPromise = null;
@@ -8655,7 +8671,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const STYLE_ID = 'mb-toolbox-spotify-release-link-style';
         const CACHE_KEY = 'mb-toolbox-spotify-release-links-v2';
         const FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
-        const MISSING_TTL = 15 * 1000;
+        const MISSING_TTL = 24 * 60 * 60 * 1000;
         const MAX_CACHE_ENTRIES = 500;
         const REQUEST_INTERVAL = 1100;
         const TRANSIENT_RETRY_MS = 5000;
@@ -9109,24 +9125,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             subtree: true,
         });
 
-        // Returning from MusicBrainz after adding the Spotify relationship
-        // forces an immediate recheck instead of trusting a previous miss.
-        window.addEventListener('focus', () => {
-            if (currentAlbumId && Array.isArray(currentReleases) && currentReleases.length === 0) {
+        const clickedIcon = __mbToolBoxClickFlag('.' + LINK_CLASS);
+        const recheckOnReturn = () => {
+            if (clickedIcon() && currentAlbumId && Array.isArray(currentReleases) && currentReleases.length === 0) {
                 refreshCurrentAlbum(true);
             }
-        });
-
-        document.addEventListener('visibilitychange', () => {
-            if (
-                document.visibilityState === 'visible' &&
-                currentAlbumId &&
-                Array.isArray(currentReleases) &&
-                currentReleases.length === 0
-            ) {
-                refreshCurrentAlbum(true);
-            }
-        });
+        };
+        window.addEventListener('focus', recheckOnReturn);
+        document.addEventListener('visibilitychange', recheckOnReturn);
 
         setInterval(handleRouteChange, 500);
         handleRouteChange();
@@ -9148,10 +9154,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const STYLE_ID = 'mb-toolbox-apple-release-link-style';
         const CACHE_KEY = 'mb-toolbox-apple-release-links-v2';
         const FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
-        const MISSING_TTL = 30 * 60 * 1000;
-        // After returning from the edit page, re-check an unlinked album at most this often.
-        const RECHECK_AFTER = 60 * 1000;
-        const MAX_CACHE_ENTRIES = 500;
+        const MISSING_TTL = 24 * 60 * 60 * 1000;
+        const MAX_CACHE_ENTRIES = 1000;
         const REQUEST_INTERVAL = 1000;
         const HARMONY_URL = 'https://harmony.pulsewidth.org.uk/';
         const HARMONY_LOGO_SVG = "<svg viewBox=\"0 0 200 200\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><defs><linearGradient id=\"mbtb-harmony-gradient\" x1=\"-51.64\" y1=\"190.18\" x2=\"287.01\" y2=\"-2.23\" gradientUnits=\"userSpaceOnUse\"><stop offset=\".29\" stop-color=\"#ffb92c\"/><stop offset=\"1\" stop-color=\"#c45555\"/></linearGradient></defs><path fill=\"#c45555\" d=\"M68.08 122.59c4.17 2.66 9.11 4.23 14.42 4.23 14.82 0 26.84-12.02 26.84-26.84S97.32 73.14 82.5 73.14c-5.35 0-10.31 1.58-14.5 4.28-.31.02-.63.02-.94.02-2.42 0-4.85-.49-6.9-1.86-2.99-1.99-4.29-6.45-4.77-11.01V21.54L7.74 48.87v102.25l47.64 27.34v-43.03c.49-4.57 1.78-9.02 4.77-11.01 2.06-1.37 4.48-1.86 6.9-1.86.34 0 .68 0 1.02.03Z\"/><path fill=\"url(#mbtb-harmony-gradient)\" d=\"M63.67 175.1v-39.19c.38-3.11 1.04-4.35 1.25-4.68.26-.13.6-.23 1-.29 5.1 2.74 10.78 4.18 16.58 4.18 19.37 0 35.13-15.76 35.13-35.13S101.87 64.86 82.5 64.86c-5.83 0-11.53 1.45-16.64 4.21-.38-.06-.69-.16-.94-.28-.21-.33-.87-1.57-1.25-4.68V24.9L107.08 0l85.18 48.87v102.25L107.08 200l-43.4-24.9Z\"/></svg>";
@@ -9759,40 +9763,15 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             subtree: true,
         });
 
-        window.addEventListener('focus', () => {
-            if (
-                currentAlbumKey &&
-                Array.isArray(currentReleases) &&
-                (
-                    currentReleases.length === 0 ||
-                    currentReleases.some(
-                        release =>
-                            release?.linkState === 'unlinked'
-                    )
-                ) &&
-                Date.now() - currentLookupAt >= RECHECK_AFTER
-            ) {
+        const clickedIcon = __mbToolBoxClickFlag('.' + LINK_CLASS);
+        const recheckOnReturn = () => {
+            if (clickedIcon() && currentAlbumKey && Array.isArray(currentReleases) &&
+                    (!currentReleases.length || currentReleases.some(release => release?.linkState === 'unlinked'))) {
                 refreshCurrentAlbum(true);
             }
-        });
-
-        document.addEventListener('visibilitychange', () => {
-            if (
-                document.visibilityState === 'visible' &&
-                currentAlbumKey &&
-                Array.isArray(currentReleases) &&
-                (
-                    currentReleases.length === 0 ||
-                    currentReleases.some(
-                        release =>
-                            release?.linkState === 'unlinked'
-                    )
-                ) &&
-                Date.now() - currentLookupAt >= RECHECK_AFTER
-            ) {
-                refreshCurrentAlbum(true);
-            }
-        });
+        };
+        window.addEventListener('focus', recheckOnReturn);
+        document.addEventListener('visibilitychange', recheckOnReturn);
 
         setInterval(handleRouteChange, 500);
         handleRouteChange();
@@ -9811,9 +9790,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
         const INDICATOR_CLASS = 'mb-toolbox-release-list-indicator';
         const STYLE_ID = 'mb-toolbox-release-list-indicator-style';
-        const CACHE_KEY = 'mb-toolbox-release-list-links-v2';
+        const CACHE_KEY = 'mb-toolbox-apple-release-links-v2'; // shared with album pages
         const FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
-        const MISSING_TTL = 15 * 1000;
+        const MISSING_TTL = 24 * 60 * 60 * 1000;
         const MAX_CACHE_ENTRIES = 1000;
         const REQUEST_INTERVAL = 1100;
         const HARMONY_URL = 'https://harmony.pulsewidth.org.uk/';
@@ -10558,15 +10537,10 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             subtree: true,
         });
 
-        window.addEventListener('focus', () => {
-            scan(true);
-        });
-
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') {
-                scan(true);
-            }
-        });
+        const clickedIcon = __mbToolBoxClickFlag('.' + INDICATOR_CLASS);
+        const recheckOnReturn = () => { if (clickedIcon()) scan(true); };
+        window.addEventListener('focus', recheckOnReturn);
+        document.addEventListener('visibilitychange', recheckOnReturn);
 
         setInterval(() => scan(false), 5000);
         setInterval(updateProgress, 1000);
@@ -26524,7 +26498,7 @@ function __bpMbGmXmlhttpRequest(details) {
     const MB_RELEASE_INDICATOR_STYLE_ID = 'beatport-mb-release-indicator-style';
     const MB_RELEASE_LINK_CACHE_KEY = 'beatport-mb-release-links:v4';
     const MB_RELEASE_FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
-    const MB_RELEASE_MISSING_TTL = 15 * 1000;
+    const MB_RELEASE_MISSING_TTL = 24 * 60 * 60 * 1000;
     const MAX_DIFFERENCE_MS = 7000;
     const MB_REQUEST_GAP_MS = 1100;
     const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28805,8 +28779,7 @@ function __bpMbGmXmlhttpRequest(details) {
         const holder = document.getElementById(MB_RELEASE_INDICATOR_ID);
         if (!resource || holder?.dataset.resource !== resource) return;
 
-        const cached = cachedMbReleaseLinks(resource);
-        if (holder.dataset.missing === '1' && cached !== null) {
+        if (holder.dataset.missing === '1') {
             void updateMusicBrainzReleaseIndicator(
                 currentReleaseForIndicator.release,
                 currentReleaseForIndicator.serial,
@@ -29283,12 +29256,12 @@ function __bpMbGmXmlhttpRequest(details) {
         }
     };
 
-    window.addEventListener('focus', refreshMissingMusicBrainzReleaseIndicator);
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-            refreshMissingMusicBrainzReleaseIndicator();
-        }
-    });
+    const clickedReleaseIndicator = __mbToolBoxClickFlag('#' + MB_RELEASE_INDICATOR_ID);
+    const recheckReleaseOnReturn = () => {
+        if (clickedReleaseIndicator()) refreshMissingMusicBrainzReleaseIndicator();
+    };
+    window.addEventListener('focus', recheckReleaseOnReturn);
+    document.addEventListener('visibilitychange', recheckReleaseOnReturn);
 
     refresh();
     setInterval(refresh, 750);
@@ -29601,7 +29574,7 @@ function __bpMbGmXmlhttpRequest(details) {
     const STYLE_ID = 'beatport-mb-bpt-indicator-style';
     const CACHE_KEY = 'beatport-mb-bpt-release-links:v4';
     const FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
-    const MISSING_TTL = 15 * 1000;
+    const MISSING_TTL = 24 * 60 * 60 * 1000;
     const MAX_CACHE_ENTRIES = 1000;
     const REQUEST_INTERVAL = 1100;
     const HARMONY_URL = 'https://harmony.pulsewidth.org.uk/';
@@ -30494,15 +30467,10 @@ function __bpMbGmXmlhttpRequest(details) {
         subtree: true,
     });
 
-    window.addEventListener('focus', () => {
-        scan(true);
-    });
-
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-            scan(true);
-        }
-    });
+    const clickedIcon = __mbToolBoxClickFlag('.' + INDICATOR_CLASS);
+    const recheckOnReturn = () => { if (clickedIcon()) scan(true); };
+    window.addEventListener('focus', recheckOnReturn);
+    document.addEventListener('visibilitychange', recheckOnReturn);
 
     setInterval(() => scan(false), 5000);
     scan(false);
