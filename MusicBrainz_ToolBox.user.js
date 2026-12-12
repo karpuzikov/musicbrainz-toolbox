@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.197
+// @version      1.0.198
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22316,10 +22316,21 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     };
     // One letter added, dropped or changed ("Imposible" / "Impossible") is a
     // spelling variant, not a wrong link. Numbers must still match exactly.
+    // "Девочка ночь (Baby Tonight)": the title and its translation name the
+    // same song, so either one alone fits. Version words are not translations.
+    const VERSION = /\b(?:mix|remix|rmx|live|edit|version|instrumental|demo|karaoke|acoustic|dub|reprise|extended|mono|stereo)\b/i;
+    const translations = title => {
+        const parts = String(title).match(/^(.+?)\s*[([]([^()[\]]+)[)\]]\s*$/);
+        if (!parts || VERSION.test(parts[2])) return [title];
+        const latin = text => /\p{Script=Latin}/u.test(text);
+        return latin(parts[1]) === latin(parts[2]) ? [title] : [title, parts[1], parts[2]];
+    };
     const sameTitle = (first, second) => {
         const a = norm(first);
         const b = norm(second);
         if (a === b) return true;
+        const others = translations(second).map(norm);
+        if (translations(first).map(norm).some(name => others.includes(name))) return true;
         // Censored words: each * stands for one letter ("F**k" / "Fuck").
         for (const [masked, plain] of [[first, second], [second, first]]) {
             if (!String(masked).includes('*')) continue;

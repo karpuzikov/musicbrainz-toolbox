@@ -353,3 +353,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - User: "forget about test.musicbrainz.org". The test-server support of 1.0.196 and its rule are removed.
 - The main page keeps MusicBrainz's own header and menus; nothing is hidden or moved there.
 - Checked on the live main page: nothing hidden, no sideways scroll. NOT RUN: real Tampermonkey.
+
+## 2026-12-12 - v1.0.198 translated titles are not wrong recordings - Under construction ⚠️
+- "Title (Translation)" fits a recording named either way ("Девочка ночь (Baby Tonight)" / "Девочка-ночь"): no tint, no sidebar entry. Words like mix, live or edit in the parentheses are not translations.
+- Checked on recording d61682ba. NOT RUN: real Tampermonkey.
