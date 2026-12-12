@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.159
+// @version      1.0.160
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9598,6 +9598,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     height: 26px;
                     border: 0;
                 }
+                .${LINK_CLASS}.mb-toolbox-pending svg {
+                    animation: mbtb-spin 1s linear infinite;
+                    opacity: .7;
+                }
+                @keyframes mbtb-spin { to { transform: rotate(360deg); } }
                 .${LINK_CLASS}.mb-toolbox-provider-link-missing {
                     position: relative;
                     overflow: visible;
@@ -9625,6 +9630,29 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             document.querySelectorAll('.' + TITLE_ROW_CLASS).forEach(node => {
                 node.classList.remove(TITLE_ROW_CLASS);
             });
+        }
+
+        // Shown while MusicBrainz is being asked, so the wait is visible.
+        function renderPending() {
+            const info = appleAlbumInfoFromLocation();
+            if (!info || info.key !== currentAlbumKey) return;
+            const title = document.querySelector(
+                'h1[data-testid="non-editable-product-title"]'
+            );
+            if (!title || title.querySelector('.' + LINK_CLASS)) return;
+            installStyles();
+            title.classList.add(TITLE_ROW_CLASS);
+            const node = document.createElement('span');
+            node.className = LINK_CLASS + ' mb-toolbox-pending';
+            node.dataset.linkKey = 'pending';
+            node.setAttribute('role', 'status');
+            node.title = 'Checking MusicBrainz...';
+            node.setAttribute('aria-label', node.title);
+            node.innerHTML =
+                '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" ' +
+                'fill="none" stroke="currentColor" stroke-width="3" ' +
+                'stroke-dasharray="40 20" stroke-linecap="round"/></svg>';
+            title.appendChild(node);
         }
 
         function renderLinks() {
@@ -9769,6 +9797,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const albumKey = info?.key || '';
 
             if (albumKey === currentAlbumKey) {
+                if (!Array.isArray(currentReleases)) renderPending();
                 if (Array.isArray(currentReleases)) {
                     renderLinks();
 
@@ -9789,6 +9818,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             removeLinks();
 
             if (!info) return;
+            renderPending();
             refreshCurrentAlbum(false);
         }
 
@@ -10279,6 +10309,18 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 'max-width: none !important;',
                 'border: 0 !important;',
                 '}',
+                '.' + INDICATOR_CLASS + '.mb-toolbox-pending svg {',
+                'animation: mbtb-spin 1s linear infinite !important;',
+                'opacity: .7 !important;',
+                '}',
+                '@keyframes mbtb-spin { to { transform: rotate(360deg); } }',
+                '.mb-toolbox-progress {',
+                'margin-left: 10px !important;',
+                'font-size: 13px !important;',
+                'font-weight: 400 !important;',
+                'opacity: .75 !important;',
+                'white-space: nowrap !important;',
+                '}',
                 '.' + INDICATOR_CLASS + '.mb-toolbox-provider-link-missing {',
                 'position: relative !important;',
                 'overflow: visible !important;',
@@ -10400,6 +10442,54 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return link;
         }
 
+        const SPINNER_SVG =
+            '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" ' +
+            'stroke-width="3" stroke-dasharray="40 20" stroke-linecap="round"/></svg>';
+
+        function createPendingIndicator(info) {
+            const node = document.createElement('span');
+            node.className = INDICATOR_CLASS + ' mb-toolbox-pending';
+            node.dataset.mbtbKey = encodeURIComponent(info.key);
+            node.setAttribute('role', 'status');
+            node.innerHTML = SPINNER_SVG;
+            node.title = 'Checking MusicBrainz...';
+            node.setAttribute('aria-label', node.title);
+            return node;
+        }
+
+        // Page-wide count beside the heading: how many albums are done.
+        function updateProgress() {
+            const targets = appleTargets();
+            if (targets.length < 2) return;
+            const pending = document.querySelectorAll(
+                '.' + INDICATOR_CLASS + '.mb-toolbox-pending'
+            ).length;
+            const total = targets.length;
+            const done = Math.max(0, total - pending);
+            const heading = document.querySelector('main h1, h1');
+            if (heading) {
+                let badge = heading.querySelector('.mb-toolbox-progress');
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'mb-toolbox-progress';
+                    badge.setAttribute('role', 'status');
+                    heading.appendChild(badge);
+                }
+                badge.textContent = pending
+                    ? 'MusicBrainz ' + done + '/' + total + '...'
+                    : 'MusicBrainz ' + total + '/' + total + ' \u2713';
+            }
+            const tip = 'Checking MusicBrainz... (' + done + ' of ' + total +
+                ' albums done; about 1 s per request)';
+            document.querySelectorAll(
+                '.' + INDICATOR_CLASS + '.mb-toolbox-pending'
+            ).forEach(node => {
+                node.title = tip;
+                node.setAttribute('aria-label', tip);
+            });
+        }
+
         async function decorateTarget(target, info, force = false) {
             if (!target || !info) return;
 
@@ -10424,8 +10514,26 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 (targetLookupGeneration.get(target) || 0) + 1;
             targetLookupGeneration.set(target, generation);
 
+            if (!existing || existing.dataset.mbtbKey !== key) {
+                installStyles();
+                indicatorsForTarget(target).forEach(node => node.remove());
+                const placeholder = createPendingIndicator(info);
+                placeholder.dataset.mbtbTarget = ensureTargetId(target);
+                target.insertAdjacentElement('afterend', placeholder);
+                updateProgress();
+            }
+
             const work = (async () => {
                 const releases = await lookupResource(info, force);
+                if (Array.isArray(releases) === false && target.isConnected) {
+                    // No answer yet: keep the spinner and say so; the next scan retries.
+                    indicatorsForTarget(target).forEach(node => {
+                        if (node.classList.contains('mb-toolbox-pending')) {
+                            node.title = 'Still waiting for MusicBrainz... retrying';
+                            node.setAttribute('aria-label', node.title);
+                        }
+                    });
+                }
                 if (
                     !Array.isArray(releases) ||
                     !target.isConnected ||
@@ -10440,6 +10548,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 const indicator = createIndicator(info, releases);
                 indicator.dataset.mbtbTarget = ensureTargetId(target);
                 target.insertAdjacentElement('afterend', indicator);
+                updateProgress();
             })();
 
             pendingTargetDecorations.set(target, {key, promise: work});
@@ -10541,6 +10650,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         });
 
         setInterval(() => scan(false), 5000);
+        setInterval(updateProgress, 1000);
         scan(false);
     })();
     }
