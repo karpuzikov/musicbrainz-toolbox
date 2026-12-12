@@ -357,3 +357,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-12 - v1.0.198 translated titles are not wrong recordings - Under construction ⚠️
 - "Title (Translation)" fits a recording named either way ("Девочка ночь (Baby Tonight)" / "Девочка-ночь"): no tint, no sidebar entry. Words like mix, live or edit in the parentheses are not translations.
 - Checked on recording d61682ba. NOT RUN: real Tampermonkey.
+
+## 2026-12-12 - v1.0.199 lookups are reused, not repeated - Under construction ⚠️
+- Apple Music album pages and album lists now share one cache, so an album already looked up as "another version" is not searched again when opened.
+- "Not found" / "not linked" is kept one day on Apple Music, Spotify, Beatport and BPTopTracker (was 15 s - 30 min). Coming back to the tab asks again only after one of the script's buttons there was clicked.
+- NOT RUN: any of it in a browser (the built-in browser blocks loading the local script on music.apple.com); only node --check.
