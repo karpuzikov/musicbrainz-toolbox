@@ -311,3 +311,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - The site's own sidebar links and other scripts' boxes are no longer moved into the header.
 - Still on their own controls: tracklist tools (rejected, to be redesigned) and panel tools (Import credits).
 - Checked: edit 159505470, a release page, a release group, saving blocked. NOT RUN: real Tampermonkey, clicking the moved links through, disc ID and fix-recording pages, pages without a sidebar.
+
+## 2026-12-12 - v1.0.185 tracklist tools - Under construction ⚠️
+- User-chosen design: the five tracklist tools are sidebar links under "Editing"; "Edit disambiguation" copies murdos's set-recording-comments layout (X11, Michael Wiencek): a field beside every title, "Set all visible comments to", edit note, votable, submit. ISRC, video and merge use the same form style under "Tracklist".
+- Checked on one release with saving blocked. NOT RUN: real submit, real Tampermonkey, multi-disc, scan wrong recordings.
