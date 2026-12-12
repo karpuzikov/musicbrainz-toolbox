@@ -405,3 +405,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-12 - v1.0.207 "Display credits inline" left alone - Under construction ⚠️
 - ToolBox no longer moves MusicBrainz's button beside the Tracklist heading.
 - Syntax check only. NOT RUN: browser, real Tampermonkey.
+
+## 2026-12-12 - v1.0.208 Fix mixed letters reads open edits - Under construction ⚠️
+- A title an open edit already fixes is not offered again (release page link, recording/artist lists, own-name link, edit form and release editor buttons). Lists say "N already in open edits".
+- Checked on recording 76d09d3f: all 3 items pending, and listed again with open edits faked empty. NOT RUN: editor and form buttons, artist recordings page, real Tampermonkey.

@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.207
+// @version      1.0.208
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24467,6 +24467,50 @@ const mbtbMixed = (() => {
     const view = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const wrong = text => mbtbMixed.fix(text) !== text;
     const fixedNote = note => mbtbNote(note, WHAT, SCRIPT);
+
+    // Open edits of an entity ("release/<gid>"): a title one of them already
+    // changes to the fixed spelling needs no second edit.
+    const edits = new Map();
+    const loading = new Map();
+    function openEdits(key) {
+        if (!loading.has(key)) loading.set(key, (async () => {
+            const blocks = [];
+            for (let page = 1, last = 1; page <= last; page++) {
+                const response = await fetch(`/${key}/open_edits?page=${page}`, { credentials: 'same-origin' });
+                if (!response.ok) break;
+                const found = new DOMParser().parseFromString(await response.text(), 'text/html');
+                for (const link of found.querySelectorAll('a[href*="page="]')) {
+                    last = Math.max(last, Number(link.getAttribute('href').match(/[?&]page=(\d+)/)?.[1]) || 1);
+                }
+                blocks.push(...[...found.querySelectorAll('.edit-list .edit-details')].map(edit => edit.textContent));
+            }
+            edits.set(key, blocks);
+        })());
+        return loading.get(key);
+    }
+    const inEdits = (key, text) => edits.get(key)
+        .some(edit => edit.includes(text) && edit.includes(mbtbMixed.fix(text)));
+    // The mixed titles that no open edit of the entity fixes yet.
+    async function unfixed(key, titles) {
+        const found = titles.filter(wrong);
+        if (!found.length) return found;
+        await openEdits(key);
+        return found.filter(text => !inEdits(key, text));
+    }
+    // The same for buttons that are drawn at once: nothing is offered until
+    // the open edits are read.
+    function fixable(key, text) {
+        if (!wrong(text)) return false;
+        if (!key) return true;
+        if (!edits.has(key)) {
+            openEdits(key).then(() => later()).catch(error => console.warn('[MusicBrainz ToolBox] open edits', error));
+            return false;
+        }
+        return !inEdits(key, text);
+    }
+    // The entity whose edit form or release editor this is.
+    const editing = location.pathname.match(/^\/([a-z-]+)\/([0-9a-f-]{36})\/edit\/?$/i);
+    const editingKey = editing ? `${editing[1]}/${editing[2]}` : '';
     const style = document.createElement('style');
     // Only a pointer at the letters: the mix can be the artist's intention.
     style.textContent = `::highlight(mbtb-mixed) { text-decoration: underline dotted red 2px; }
@@ -24545,11 +24589,11 @@ const mbtbMixed = (() => {
         .flatMap(medium => medium.tracks())
         .filter(track => {
             const recording = track.hasExistingRecording?.() && track.recording();
-            return recording && !track.updateRecordingTitle() && wrong(recording.name)
+            return recording && !track.updateRecordingTitle() && fixable(recording.gid && `recording/${recording.gid}`, recording.name)
                 && mbtbMixed.fix(recording.name) === mbtbMixed.fix(track.name());
         });
     function fixRelease(button) {
-        const changedFields = releaseFields().filter(input => wrong(input.value));
+        const changedFields = releaseFields().filter(input => fixable(editingKey, input.value));
         changedFields.forEach(input => set(input, mbtbMixed.fix(input.value)));
         const recordings = recordingFixes();
         recordings.forEach(track => track.updateRecordingTitle(true));
@@ -24560,7 +24604,7 @@ const mbtbMixed = (() => {
         setTimeout(() => { button.textContent = 'Fix mixed letters'; sync(); }, 1500);
     }
     function releaseButtons() {
-        const count = Math.max(releaseFields().filter(input => wrong(input.value)).length, recordingFixes().length);
+        const count = Math.max(releaseFields().filter(input => fixable(editingKey, input.value)).length, recordingFixes().length);
         const label = `Fix mixed letters (${count})`;
         for (const swap of document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')) {
             let button = swap.parentElement.querySelector(':scope > .mbtb-fix-mixed');
@@ -24583,14 +24627,14 @@ const mbtbMixed = (() => {
         if (!button) {
             button = mbtbEl('button', { type: 'button', className: 'mbtb-fix-mixed' }, 'Fix mixed letters');
             button.addEventListener('click', () => {
-                fields(form).filter(input => wrong(input.value)).forEach(input => set(input, mbtbMixed.fix(input.value)));
+                fields(form).filter(input => fixable(editingKey, input.value)).forEach(input => set(input, mbtbMixed.fix(input.value)));
                 const note = form.querySelector('textarea.edit-note, textarea[name$=".edit_note"]');
                 if (note) set(note, fixedNote(note.value));
                 sync();
             });
             name.after(' ', button);
         }
-        const hidden = !fields(form).some(input => wrong(input.value));
+        const hidden = !fields(form).some(input => fixable(editingKey, input.value));
         if (button.hidden !== hidden) button.hidden = hidden;
     }
 
@@ -24631,9 +24675,10 @@ const mbtbMixed = (() => {
     if (MBTB_RELEASE_ID) {
         (async () => {
             const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
-            const count = release.media.flatMap(medium => medium.tracks || [])
-                .filter(track => wrong(track.title)).length;
-            if (!count && !wrong(release.title)) return;
+            const tracks = release.media.flatMap(medium => medium.tracks || []).map(track => track.title);
+            const left = await unfixed(`release/${MBTB_RELEASE_ID}`, [...tracks, release.title]);
+            if (!left.length) return;
+            const count = tracks.filter(title => left.includes(title)).length;
             sidebarLink(`Fix mixed letters (${count || 1})`, 'Open the release editor to check and fix them', editorUrl(MBTB_RELEASE_ID));
         })().catch(warn);
         return;
@@ -24647,7 +24692,12 @@ const mbtbMixed = (() => {
         // Another page whose own name is mixed: it is fixed on its edit form.
         const own = location.pathname.match(/^\/(?:artist|release-group|work|label|event|place|series)\/[0-9a-f-]{36}\/?$/i);
         const heading = document.querySelector('#content h1 bdi')?.textContent || '';
-        if (own && wrong(heading)) sidebarLink('Fix mixed letters', 'Open the edit form to fix the name', `${own[0].replace(/\/$/, '')}/edit`);
+        if (own) {
+            const path = own[0].replace(/\/$/, '');
+            unfixed(path.slice(1), [heading]).then(left => {
+                if (left.length) sidebarLink('Fix mixed letters', 'Open the edit form to fix the name', `${path}/edit`);
+            }).catch(warn);
+        }
         return;
     }
 
@@ -24697,7 +24747,20 @@ const mbtbMixed = (() => {
         recordings = recordings.filter(recording => wrong(recording.title));
         releases = [...new Map(releases.map(release => [release.id, release])).values()]
             .filter(release => releaseTitles(release).some(wrong));
-        show(recordings, releases);
+        // Leave out what open edits already fix.
+        const total = recordings.length + releases.length;
+        let checked = 0;
+        const keep = async (items, type, titles) => {
+            const left = [];
+            for (const item of items) {
+                progress(`Checking open edits ${++checked}/${total}...`);
+                if ((await unfixed(`${type}/${item.id}`, titles(item))).length) left.push(item);
+            }
+            return left;
+        };
+        recordings = await keep(recordings, 'recording', recording => [recording.title]);
+        releases = await keep(releases, 'release', releaseTitles);
+        show(recordings, releases, total - recordings.length - releases.length);
     }
 
     function column(heading, rows, label, run) {
@@ -24708,10 +24771,11 @@ const mbtbMixed = (() => {
         return mbtbEl('div', {}, mbtbEl('label', {}, every, ` ${heading} (${rows.length})`),
             mbtbEl('ul', {}, ...rows.map((row, i) => mbtbEl('li', {}, ticks[i], ' ', row.text))), button);
     }
-    function show(recordings, releases) {
+    function show(recordings, releases, pending) {
+        const waiting = pending ? `${pending} already in open edits` : '';
         if (!recordings.length && !releases.length) {
             tool.set([null]);
-            tool.setStatus('No mixed letters', 'ok');
+            tool.setStatus(waiting || 'No mixed letters', 'ok');
             return;
         }
         const columns = mbtbEl('div', { className: 'mbtb-mixed-lists' },
@@ -24729,7 +24793,7 @@ const mbtbMixed = (() => {
                 button.disabled = false;
             })));
         tool.set([null, columns]);
-        tool.setStatus('');
+        tool.setStatus(waiting);
     }
     async function send(rows, button) {
         if (!rows.length) return;
