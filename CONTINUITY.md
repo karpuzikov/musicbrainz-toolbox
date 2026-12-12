@@ -362,3 +362,46 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Apple Music album pages and album lists now share one cache, so an album already looked up as "another version" is not searched again when opened.
 - "Not found" / "not linked" is kept one day on Apple Music, Spotify, Beatport and BPTopTracker (was 15 s - 30 min). Coming back to the tab asks again only after one of the script's buttons there was clicked.
 - NOT RUN: any of it in a browser (the built-in browser blocks loading the local script on music.apple.com); only node --check.
+
+## 2026-12-12 - v1.0.200 mass merge options are back - Under construction ⚠️
+- 1.0.182 had cut them. Merge recordings has again: match by title / title + artist / track order with a start track, an edit note (added to the automatic one), and per pair "keep older / this one / the other" plus its own Merge (second click confirms).
+- USER RULE: redesigning a tool must not drop its options.
+- Checked on release e9ac79fb against aeead91c: all three modes pair as expected. NOT RUN: a real merge; real Tampermonkey.
+
+## 2026-12-12 - v1.0.201 mass merge parity with jesus2099's 2026.11.11 - Under construction ⚠️
+- Track order by default with auto start position (negative too) and shift arrows / Ctrl+Shift+arrows; Ctrl+Shift+M.
+- All keep older / this / other; Merge / Unqueue / Cancel per pair; Empty queue; queue count in the tab title.
+- Edit note required, Save / Load (Ctrl+S, Ctrl+O, Ctrl+Enter); edit note lists release artist and title, match mode, retry.
+- Remote artist credit, same title/artist and length colours, video and pending-edit marks; link to the merge edit; rejected merges checked and tried up to 3 times; medium links; link from clipboard.
+- Release group list: every release per recording with track length, position, year, other-release-group highlight.
+- Kept differences: "Merge N" still skips pairs over 15 s apart; "keep" lists instead of direction arrows; rating column and AcoustID links are not hidden.
+- Checked with merge requests faked (nothing sent): alignment, queue, unqueue, note required, edit note text, release group list. NOT RUN: a real merge, cancel mid-merge, rejected-merge retry, edit link, medium link, clipboard, real Tampermonkey.
+
+## 2026-12-12 - v1.0.202 fewer false alarms, narrower date column - Under construction ⚠️
+- "Fix mixed letters" lists a release for editing only when the release's own title or track titles are mixed (a recording-only mix is fixed from Recordings).
+- "Pt." = "Part", "Vol." = "Volume": no tint or wrong-recording entry for them.
+- Country/Date: removed MusicBrainz's own 120px minimum width.
+- Checked on recordings 76d09d3f (2 releases, 1 recording) and fa7aa99e (no tint, date 84px). NOT RUN: real Tampermonkey.
+
+## 2026-12-12 - v1.0.203 one line per row - Under construction ⚠️
+- Release title, track/release artist, label and catalog number stay on one line; on tight tables the headings break and cell padding shrinks instead.
+- Date and country flag never break (the flag sat low beside a two-line date).
+- MusicBrainz's "Play on ListenBrainz" button is hidden.
+- Checked at 826px on recording fa7aa99e: all rows 20px; the sidebar is reached by sideways scroll at that width. NOT RUN: real Tampermonkey.
+
+## 2026-12-12 - v1.0.204 pseudo-release titles not flagged - Under construction ⚠️
+- Pseudo-releases hold translated/transliterated titles: no "wrong recording" tint or scan hit by title (lengths still checked).
+- Checked on release 02f6f5c7 (10 tinted before, 0 after). NOT RUN: recording-page pseudo rows, scans, real Tampermonkey.
+
+## 2026-12-12 - v1.0.205 no Relationships column on artist Releases - Under construction ⚠️
+- The column (transl-tracklisting badges) is gone from /artist/*/releases; the artist overview keeps it for release groups.
+- Checked on Ruslana's Releases tab. NOT RUN: overview page after the change, real Tampermonkey.
+
+## 2026-12-12 - v1.0.206 sidebar link icons, dates aligned - Under construction ⚠️
+- Sidebar "External links" are a row of site icons; name and URL in the tooltip. House/blank icons are replaced by the site's own favicon.ico when it has one (setting "External links as site icons").
+- Country/Date: country has a fixed 4em slot, so all dates start at the same spot.
+- Checked on Ruslana's overview and Releases tab. NOT RUN: release / release-group sidebars, real Tampermonkey.
+
+## 2026-12-12 - v1.0.207 "Display credits inline" left alone - Under construction ⚠️
+- ToolBox no longer moves MusicBrainz's button beside the Tracklist heading.
+- Syntax check only. NOT RUN: browser, real Tampermonkey.

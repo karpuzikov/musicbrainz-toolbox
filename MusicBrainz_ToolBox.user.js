@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.199
+// @version      1.0.207
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -10800,7 +10800,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 return box;
             }
             async function artistRelationships({ parentMbid, childType }) {
-                if (childType === 'work') return;
+                // Only the overview's release groups; the Releases tab gets no column.
+                if (childType !== 'release-group') return;
                 // The column is added with the first relationship found.
                 let cells = null;
                 const shown = [...document.querySelectorAll(`#content table.tbl > tbody > tr > td a[href^="/${childType}/"]`)]
@@ -22237,7 +22238,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         if (!track || row.dataset.mbtbLinkChecked) continue;
                         row.dataset.mbtbLinkChecked = '1';
                         const marked = [];
-                        if (!titleFits(track.recording.id, track.title, track.recording.title)) {
+                        if (data.status !== 'Pseudo-Release' && !titleFits(track.recording.id, track.title, track.recording.title)) {
                             marked.push([row.cells[1], titleColor(track.title, track.recording.title)]);
                         }
                         if (gap(track.length, track.recording.length) >= 8000) {
@@ -22284,7 +22285,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             .replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/&/g, 'and')
             .replace(/[([](?:feat|ft)\b[^)\]]*[)\]]/g, '');
         // Tags that name the same recording.
-        const bare = plain.replace(/\b(?:rmx|remix)\b/g, 'mix')
+        // "Pt. 2" / "Part 2", "Vol. 1" / "Volume 1".
+        const bare = plain.replace(/\bpt\b/gi, 'part').replace(/\bvol\b/gi, 'volume')
+            .replace(/\b(?:rmx|remix)\b/g, 'mix')
             .replace(/[([](?:original(?: (?:mix|version))?|radio edit|pilule (?:bleue|violette))[)\]]/g, '');
         return bare.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
     };
@@ -22335,7 +22338,10 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     };
     // Whole seconds, as the pages show them.
     const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
-    const wrong = track => !titleFits(track.recording.id, track.title, track.recording.title) ||
+    // A pseudo-release holds translated or transliterated titles: they are
+    // meant to differ, so only its lengths count.
+    const pseudo = release => release?.status === 'Pseudo-Release';
+    const wrong = (track, release) => !pseudo(release) && !titleFits(track.recording.id, track.title, track.recording.title) ||
         gap(track.length, track.recording.length) >= 8000;
 
     // Recording page: mark mismatching tracks at once, from the page itself.
@@ -22345,11 +22351,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
             : 0;
         const length = ms(document.querySelector('dd.length')?.textContent || '');
+        let status = '';
         for (const row of document.querySelectorAll('table.tbl tbody tr')) {
+            if (row.classList.contains('subh')) status = row.textContent.trim();
             if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
             const [, name, time] = row.cells;
             const marked = [];
-            if (!titleFits(single, name.textContent, title)) marked.push([name, 'Track title differs from the recording', titleColor(name.textContent, title)]);
+            if (!pseudo({ status }) && !titleFits(single, name.textContent, title)) marked.push([name, 'Track title differs from the recording', titleColor(name.textContent, title)]);
             if (gap(ms(time.textContent), length) >= 8000) {
                 marked.push([time, 'Length differs from the recording by 8 s or more', 'rgba(255, 170, 0, 0.4)']);
             }
@@ -22443,7 +22451,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const hidden = [];
         for (const medium of data.media) {
             for (const track of medium.tracks || []) {
-                if (stop || !track.recording || !wrong(track)) continue;
+                if (stop || !track.recording || !wrong(track, data)) continue;
                 const cell = document.querySelector(`a[href$="/track/${track.id}"]`)?.closest('tr')?.querySelector('td.title, td:nth-child(2)');
                 if (!cell) {
                     hidden.push(`${medium.position}.${track.position}`);
@@ -22467,7 +22475,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             for (const item of data.releases) {
                 for (const medium of item.media) {
                     for (const track of medium.tracks || []) {
-                        if (track.recording?.id === recording && wrong(track)) {
+                        if (track.recording?.id === recording && wrong(track, item)) {
                             items.push({ release: item, medium: medium.position, track });
                         }
                     }
@@ -23838,7 +23846,7 @@ const MBTB_LAYOUT_SETTINGS = [
     ['isrc-acoustid', 'Release pages: ISRC and AcoustID columns in the tracklist (kept for a week)', true],
     ['compact-release', 'Release pages: Credits behind one show button', true],
     ['hide-tabs', 'Hide the Tags, Change data quality, View annotation history and Play on ListenBrainz tabs', true],
-    ['link-icons', 'External links as site icons in Relationships', true],
+    ['link-icons', 'External links as site icons (sidebar and Relationships)', true],
     ['sidebar:buttons', 'Play on ListenBrainz (tabs line) and other scripts\' boxes (ToolBox line)', true, true],
     ['sidebar:editing', 'Editing links as tabs', true, true],
     ['sidebar:subscriptions', 'Subscriptions links as tabs', true, true],
@@ -23988,8 +23996,27 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         .mbtb-hidden { display: none !important; }
         td.mbtb-link-icons a { display: inline-block; margin: 0 4px 0 0; vertical-align: middle; }
         td.mbtb-link-icons span.mbtb-link-icon { display: inline-block; width: 16px; height: 16px;
-            background-repeat: no-repeat; background-size: 16px; vertical-align: middle; }`;
+            background-repeat: no-repeat; background-size: 16px; vertical-align: middle; }
+        /* Sidebar: the icons alone, side by side; an unseen link covers each. */
+        #sidebar ul.external_links { display: flex; flex-wrap: wrap; gap: 6px; }
+        #sidebar ul.external_links > li:not(.all-relationships) { width: 16px; height: 16px; margin: 0; padding: 0;
+            overflow: hidden; background-repeat: no-repeat; background-position: 0 0; background-size: 16px; }
+        #sidebar ul.external_links > li:not(.all-relationships) a { display: block; width: 16px; height: 16px; opacity: 0; }
+        #sidebar ul.external_links > li.all-relationships { flex-basis: 100%; }`;
     document.head.append(style);
+    // The name moves into the tooltip. A site MusicBrainz has no logo for
+    // (house or blank icon) shows its own favicon, if it has one.
+    for (const item of document.querySelectorAll('#sidebar ul.external_links > li:not(.all-relationships)')) {
+        const link = item.querySelector('a[href]');
+        if (!link) continue;
+        link.title = `${link.textContent.trim()}\n${link.href}`;
+        if (!item.matches('.home-favicon, .no-favicon')) continue;
+        const url = `https://${link.hostname}/favicon.ico`;
+        const probe = new Image();
+        probe.referrerPolicy = 'no-referrer';
+        probe.onload = () => item.style.setProperty('background-image', `url("${url}")`, 'important');
+        probe.src = url;
+    }
     const isExternal = anchor => /^https?:$/i.test(anchor.protocol)
         && !/(^|[.])musicbrainz[.]org$/i.test(anchor.hostname) && anchor.hostname !== location.hostname;
     function convert(table) {
@@ -24090,7 +24117,9 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         .header img.logo { max-width: none; margin-top: 5px; }
         .header .right { width: calc(100% - 52px); }
         .header .right .top ul.menu > li.mbtb-site-menu { font-size: .9rem; }
-        #content table.tbl > tbody > tr > td, #content table.tbl > thead > tr > th { vertical-align: middle; }`;
+        #content table.tbl > tbody > tr > td, #content table.tbl > thead > tr > th { vertical-align: middle; }
+        /* MusicBrainz keeps 120px for country and date even when only years are shown. */
+        #content ul.release-events.abbreviated { min-width: 0; }`;
     document.head.append(style);
     const accountMenu = document.querySelector('.header .right .top .links-container ul.menu');
     const siteMenu = document.querySelector('.header .right .bottom ul.menu');
@@ -24134,6 +24163,15 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const style = document.createElement('style');
     style.textContent = `
         .mbtb-rating { display: none !important; }
+        a.listenbrainz-button { display: none !important; }
+        /* A date or a flag with its country code never breaks; the flag stays level. */
+        .release-events .release-date, .release-events .release-country { white-space: nowrap; }
+        /* Country in a fixed slot, so every date starts at the same spot. */
+        #content ul.release-events.abbreviated li.release-event { display: flex; }
+        #content ul.release-events.abbreviated .release-country { flex: 0 0 4em; }
+        /* Tight tables: headings break before any row does. */
+        table.mbtb-squeeze th { white-space: normal !important; }
+        table.mbtb-squeeze th, table.mbtb-squeeze td { padding-left: 3px; padding-right: 3px; }
         td.mbtb-one-line { white-space: nowrap; }
         td.mbtb-one-line .comment { white-space: normal; }
         td.mbtb-name > a, td.mbtb-name > bdi, td.mbtb-name > span > a, td.mbtb-name > .name-variation > a { white-space: nowrap; }
@@ -24143,7 +24181,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         /* Last resort, where an added column would push the page sideways. */
         table.mbtb-wrap-all td.mbtb-one-line, table.mbtb-wrap-all td.mbtb-one-line a, table.mbtb-wrap-all td.mbtb-one-line bdi { white-space: normal; }`;
     document.head.append(style);
-    const NAME = /^(?:title|release|release group|recording|work|name|artist)$/i;
+    const NAME = /^(?:title|release|release title|release group|recording|work|name|artist|track artist|release artist|label|catalog#)$/i;
     function apply() {
         for (const table of document.querySelectorAll('#content table.tbl')) {
             if (table.closest('#release-editor')) continue;
@@ -24238,14 +24276,6 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
                 }
                 title.classList.toggle('mbtb-credit-hidden', !any);
             }
-        }
-        // MusicBrainz's "Display credits inline" takes a row of its own: it goes
-        // beside the "Tracklist" heading, like "show all" beside "Credits".
-        const inline = document.querySelector('#content #toggle-credits');
-        const tracklist = document.querySelector('#content h2.tracklist');
-        if (inline && tracklist && inline.parentElement !== tracklist) {
-            inline.classList.add('mbtb-credits-toggle');
-            tracklist.append(' ', inline);
         }
         // Long descriptions of the release group's other releases: behind "(…)".
         for (const comment of document.querySelectorAll('#content [id$="-relationships"] td .comment, #content .bottom-credits td .comment')) {
@@ -24602,7 +24632,7 @@ const mbtbMixed = (() => {
         (async () => {
             const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
             const count = release.media.flatMap(medium => medium.tracks || [])
-                .filter(track => wrong(track.title) || wrong(track.recording.title)).length;
+                .filter(track => wrong(track.title)).length;
             if (!count && !wrong(release.title)) return;
             sidebarLink(`Fix mixed letters (${count || 1})`, 'Open the release editor to check and fix them', editorUrl(MBTB_RELEASE_ID));
         })().catch(warn);
@@ -24635,9 +24665,13 @@ const mbtbMixed = (() => {
         }
         return found;
     }
+    // Titles of the release itself. A release whose own titles are clean has
+    // nothing to edit, even when the recording behind a track is mixed. On a
+    // recording's page only that recording's tracks count.
     const releaseTitles = release => [release.title, ...(release.media || [])
         .flatMap(medium => medium.tracks || [])
-        .flatMap(track => [track.title, track.recording?.title || ''])];
+        .filter(track => kind !== 'recording' || track.recording?.id === gid)
+        .map(track => track.title)];
 
     let started = false;
     const tool = mbtbTrackBar({ label: 'Fix mixed letters', order: 6,
@@ -24681,14 +24715,14 @@ const mbtbMixed = (() => {
             return;
         }
         const columns = mbtbEl('div', { className: 'mbtb-mixed-lists' },
-            column('Releases', releases.map(release => ({ id: release.id, text: mbtbEl('a', { href: `/release/${release.id}` },
+            !releases.length ? null : column('Releases', releases.map(release => ({ id: release.id, text: mbtbEl('a', { href: `/release/${release.id}` },
                 [release.title, release.date?.slice(0, 4), release.country].filter(Boolean).join(' · ')) })),
             'Edit checked releases', rows => rows.forEach(({ id }) => {
                 const url = location.origin + editorUrl(id);
                 if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: false, insert: true });
                 else window.open(url);
             })),
-            column('Recordings', recordings.map(({ id, title }) => ({ id, title, text: mbtbEl('a', { href: `/recording/${id}` },
+            !recordings.length ? null : column('Recordings', recordings.map(({ id, title }) => ({ id, title, text: mbtbEl('a', { href: `/recording/${id}` },
                 `${title} → ${mbtbMixed.fix(title)}`) })),
             'Submit checked recordings', (rows, button) => send(rows, button).catch(error => {
                 tool.setStatus(error.message, 'bad');
@@ -25265,6 +25299,11 @@ const mbtbTicks = (() => {
         .mbtb-mmr { margin-left: .5em; font-size: 11px; white-space: nowrap; }
         .mbtb-mmr select, .mbtb-mmr button { font-size: 11px; padding: 0 3px; margin-left: 3px; }
         .mbtb-mmr .mbtb-far { color: #c00; font-weight: bold; }
+        .mbtb-rg-recordings .mbtb-far { color: #c00; font-weight: bold; }
+        .mbtb-rg-recordings td:first-child, .mbtb-rg-recordings td > div { white-space: nowrap; }
+        .mbtb-mmr .mbtb-same { background: rgba(0, 170, 0, .2); }
+        .mbtb-mmr .mbtb-close, .mbtb-rg-recordings .mbtb-close { background: rgba(230, 190, 0, .28); }
+        .mbtb-mmr .mbtb-off, .mbtb-rg-recordings .mbtb-off { background: rgba(230, 60, 90, .22); }
         .mbtb-mmr.mbtb-done { color: #080; }
         table.mbtb-rg-recordings tr.mbtb-alike > td:first-child { border-left: 2px solid #c60; }`;
     document.head.append(style);
@@ -25273,43 +25312,149 @@ const mbtbTicks = (() => {
     if (!MBTB_RELEASE_ID) return;
 
     const remoteInput = mbtbEl('input', { type: 'text',
-        title: 'Link or MBID of the other release (…/disc/2 for one disc)' });
-    const mergeAll = mbtbFormButton('Merge', 'Merge these recordings; merges cannot be undone', () => runAll());
+        title: 'Link or MBID of the other release (…/disc/2 for one disc; medium links work too)' });
+    const remoteInfo = mbtbEl('span', { className: 'mbtb-mmr-remote' });
+    const mergeAll = mbtbFormButton('Merge', 'Merge all these pairs (Ctrl+Enter in the edit note); merges cannot be undone', () => runAll());
     mergeAll.disabled = true;
+    const emptyQueue = mbtbFormButton('Empty queue', 'Forget the queued merges', () => {
+        queue.splice(0).forEach(reset);
+        progress();
+    });
+    emptyQueue.hidden = true;
     const ticks = mbtbTicks.use({ onChange: () => count() });
     const tool = mbtbTrackBar({ label: 'Merge recordings', order: 4,
-        title: 'Merge this release\'s recordings with another release\'s',
+        title: 'Merge this release\'s recordings with another release\'s (Ctrl+Shift+M)',
         onOpen: () => {
             ticks.open();
             remoteInput.focus();
-            if (remote) pair();
+            if (remote && !busy) pair();
+            readClipboard();
         },
-        onClose: () => { clearRows(); mbtbTicks.setAll(false); ticks.close(); } });
-    tool.set(['Other release link:', remoteInput], ['', mergeAll]);
+        onClose: () => { if (!busy) clearRows(); mbtbTicks.setAll(false); ticks.close(); } });
 
-    let local = null, remote = null, remoteDisc = 0, stopRows = null;
-    const pairs = new Map(); // local track gid -> pair
-    const queue = [];
-    let busy = false;
-
-    const flatTracks = release => release.media.flatMap((medium, m) => (medium.tracks || []).map(track => ({
-        medium: m + 1, position: track.position, title: track.title, length: track.length ?? track.recording.length,
-        recording: track.recording.id, recordingTitle: track.recording.title,
-        credit: mbtbCredit(track['artist-credit'] || track.recording['artist-credit']), track: track.id,
-    })));
-
-    remoteInput.addEventListener('input', () => {
-        const match = remoteInput.value.match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/disc\/(\d+))?/i);
-        if (match) load(match[1].toLowerCase(), Number(match[2] || 0)).catch(error => tool.setStatus(error.message, 'bad'));
+    const modes = [['order', 'Track order', 'in track order'], ['title', 'Title', 'by same titles'],
+        ['title-ac', 'Title + artist', 'by same titles and artists']].map(([value, text, how]) => {
+        const radio = mbtbEl('input', { type: 'radio', name: 'mbtb-mmr-mode', value, checked: value === 'order' });
+        radio.addEventListener('change', () => remote && pair());
+        return { radio, how, label: mbtbEl('label', {}, radio, ` ${text} `) };
     });
+    const mode = () => modes.find(entry => entry.radio.checked);
+    const offset = mbtbEl('select', { title: 'With "Track order": the track of this release the other release starts at; negative skips its first tracks' , style: 'max-width:22em' });
+    offset.addEventListener('change', () => remote && pair());
+    const shift = step => {
+        const next = offset.selectedIndex + step;
+        if (busy || offset.disabled || next < 0 || next >= offset.length) return;
+        offset.selectedIndex = next;
+        pair();
+    };
+    const up = mbtbEl('button', { type: 'button', title: 'Shift the other tracklist up (Ctrl+Shift+↑)', onclick: () => shift(-1) }, '↑');
+    const down = mbtbEl('button', { type: 'button', title: 'Shift the other tracklist down (Ctrl+Shift+↓)', onclick: () => shift(1) }, '↓');
+
+    // Which recording stays, for every pair at once.
+    let keepAll = 'oldest';
+    const keepButtons = [['oldest', 'Older'], ['ours', 'This release'], ['theirs', 'Other release']].map(([value, text]) =>
+        mbtbEl('button', { type: 'button', title: 'Set every pair to keep this one', onclick: () => {
+            keepAll = value;
+            pairs.forEach(entry => { if (entry.keep && !entry.keep.disabled) entry.keep.value = value; });
+        } }, text));
+
+    const NOTE_KEY = 'note:merge-recordings';
+    const note = mbtbEl('textarea', { rows: 3, placeholder: 'Why are these the same recordings? (required)' });
+    note.value = GM_getValue(NOTE_KEY, '');
+    const saveNote = () => { GM_setValue(NOTE_KEY, note.value); tool.setStatus('Edit note saved.', 'ok'); };
+    const loadNote = () => { note.value = GM_getValue(NOTE_KEY, ''); note.dispatchEvent(new Event('input')); };
+    const save = mbtbEl('button', { type: 'button', title: 'Keep this note for next time (Ctrl+S)', onclick: saveNote }, 'Save');
+    const load_ = mbtbEl('button', { type: 'button', title: 'Put the saved note back (Ctrl+O)', onclick: loadNote }, 'Load');
+    note.addEventListener('keydown', event => {
+        if (!event.ctrlKey && !event.metaKey) return;
+        const action = { s: saveNote, o: loadNote, Enter: () => runAll() }[event.key];
+        if (action) { event.preventDefault(); action(); }
+    });
+
+    tool.set(['Other release link:', remoteInput, ' ', remoteInfo],
+        ['Match by:', ...modes.map(entry => entry.label), ' starting at ', offset, up, down],
+        ['All keep:', ...keepButtons],
+        ['Edit note:', note, ' ', save, load_],
+        ['', mergeAll, emptyQueue]);
+
+    let local = null, remote = null, remoteDisc = 0, stopRows = null, pendingRemote = new Set();
+    const pairs = new Map(); // local track gid -> pair
+    const merged = new Map(); // "ours|theirs" -> edit number (or true)
+    const queue = [];
+    let busy = false, current = null;
+    const pageTitle = document.title;
+
+    const flatTracks = release => release.media.flatMap((medium, m) =>
+        [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])].filter(Boolean).map(track => ({
+            medium: m + 1, position: track.position, title: track.title, length: track.length ?? track.recording.length,
+            recording: track.recording.id, video: track.recording.video,
+            credit: mbtbCredit(track['artist-credit'] || track.recording['artist-credit']), track: track.id,
+        })));
+    const theirTracks = () => flatTracks(remote).filter(track => !remoteDisc || track.medium === remoteDisc);
+
+    const UUID_RE = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+    const LINK = new RegExp(`/(release|medium)/(${UUID_RE})(?:/disc/(\\d+))?`, 'i');
+    let asked = '';
+    remoteInput.addEventListener('input', () => {
+        const value = remoteInput.value.trim();
+        const link = value.match(LINK);
+        const bare = !link && value.match(new RegExp(`^${UUID_RE}$`, 'i'));
+        if ((!link && !bare) || value === asked || busy) return;
+        asked = value;
+        const task = link?.[1].toLowerCase() === 'medium' ? mediumRelease(link[2]) :
+            Promise.resolve([(link ? link[2] : value).toLowerCase(), Number(link?.[3] || 0)]);
+        task.then(([gid, disc]) => load(gid, disc)).catch(error => { asked = ''; tool.setStatus(error.message, 'bad'); });
+    });
+    remoteInput.addEventListener('focus', () => { remoteInput.select(); readClipboard(); });
+
+    async function mediumRelease(id) {
+        const response = await fetch(`/medium/${id}`, { credentials: 'same-origin' });
+        const match = response.url.match(new RegExp(`/release/(${UUID_RE})(?:/disc/(\\d+))?`, 'i'));
+        if (!match) throw new Error('No release for this medium');
+        return [match[1], Number(match[2] || 0)];
+    }
+
+    function readClipboard() {
+        if (remoteInput.value) return;
+        navigator.clipboard?.readText().then(text => {
+            const found = text?.match(LINK);
+            if (!found || remoteInput.value || found[2].toLowerCase() === MBTB_RELEASE_ID) return;
+            remoteInput.value = text.trim();
+            remoteInput.dispatchEvent(new Event('input'));
+        }).catch(() => {});
+    }
 
     async function load(gid, disc) {
         tool.setStatus('…');
         [local, remote] = await Promise.all([mbtbReleaseData(MBTB_RELEASE_ID), mbtbReleaseData(gid)]);
         remoteDisc = disc;
         if (tool.panel.hidden) return;
-        tool.setStatus(remote.title);
+        const sameGroup = local['release-group']?.id && local['release-group'].id === remote['release-group']?.id;
+        remoteInfo.replaceChildren(
+            gid === MBTB_RELEASE_ID ? 'This release' : mbtbEl('a', { href: `/release/${gid}`, target: '_blank' }, remote.title),
+            remote.disambiguation ? mbtbEl('span', { className: 'comment' }, ` (${remote.disambiguation})`) : '',
+            sameGroup ? ' (same release group)' : '');
+        const ours = flatTracks(local), theirs = theirTracks();
+        const label = track => `${local.media.length > 1 ? `${track.medium}.` : ''}${track.position}. ${track.title}`;
+        offset.replaceChildren(
+            ...theirs.slice(1).map((track, i) => mbtbEl('option', { value: -(i + 1) }, `−${i + 1}`)).reverse(),
+            ...ours.map((track, i) => mbtbEl('option', { value: i }, label(track))));
+        // Start where the first shared title lines the two tracklists up.
+        let start = 0;
+        search: for (let i = 0; i < ours.length; i++) {
+            for (let j = 0; j < theirs.length; j++) {
+                if (mbtbLoose(ours[i].title) === mbtbLoose(theirs[j].title)) { start = i - j; break search; }
+            }
+        }
+        offset.value = String(start);
         pair();
+        // Recordings with open edits on the other release, as its page marks them.
+        pendingRemote = new Set();
+        fetch(`/release/${gid}`, { credentials: 'same-origin' }).then(response => response.text()).then(html => {
+            const page = new DOMParser().parseFromString(html, 'text/html');
+            page.querySelectorAll('.mp a[href^="/recording/"]').forEach(a => pendingRemote.add(a.getAttribute('href').split('/')[2]));
+            if (!busy && !tool.panel.hidden && pendingRemote.size) pair();
+        }).catch(() => {});
     }
 
     function clearRows() {
@@ -25318,45 +25463,43 @@ const mbtbTicks = (() => {
         document.querySelectorAll('.mbtb-mmr').forEach(node => node.remove());
     }
 
-    // Same title at the same position, then same title anywhere, then the same
-    // position when the lengths agree within 4 s.
+    // Track order: one to one from the chosen track. Title (+ artist): each
+    // track of this release with the first unused one of the same name.
     function pair() {
-        let theirs = flatTracks(remote);
-        if (remoteDisc) theirs = theirs.filter(track => track.medium === remoteDisc);
+        const theirs = theirTracks();
         const ours = flatTracks(local);
         clearRows();
         pairs.clear();
+        const by = mode().radio.value;
+        offset.disabled = up.disabled = down.disabled = by !== 'order';
+        const how = mode().how;
         const used = new Set();
-        const same = (a, b) => mbtbLoose(a.title) === mbtbLoose(b.title);
-        const take = (track, other, how) => {
+        ours.forEach((track, i) => {
+            const other = by === 'order' ? theirs[i - Number(offset.value || 0)] :
+                theirs.find(candidate => !used.has(candidate) && mbtbLoose(candidate.title) === mbtbLoose(track.title)
+                    && (by !== 'title-ac' || mbtbLoose(candidate.credit) === mbtbLoose(track.credit)));
+            if (!other) return;
             used.add(other);
             pairs.set(track.track, { ours: track, theirs: other, how });
-        };
-        ours.forEach((track, i) => { if (theirs[i] && same(track, theirs[i])) take(track, theirs[i], 'by same titles'); });
-        for (const track of ours) {
-            const other = !pairs.has(track.track) && theirs.find(candidate => !used.has(candidate) && same(track, candidate));
-            if (other) take(track, other, 'by same titles');
-        }
-        ours.forEach((track, i) => {
-            const other = theirs[i];
-            if (!pairs.has(track.track) && other && !used.has(other) && Math.abs(track.length - other.length) <= 4000) {
-                take(track, other, 'in track order');
-            }
         });
         stopRows = mbtbEachTrackRow(({ track, link }) => {
             const entry = pairs.get(track);
             if (entry) (link.closest('span.mp, span.name-variation') || link).after(widget(entry));
         });
+        const outOfView = theirs.length - used.size;
+        const ready = [...pairs.values()].filter(entry => entry.ours.recording !== entry.theirs.recording).length;
+        tool.setStatus(`${ready} recording${ready === 1 ? '' : 's'} ready to merge${outOfView ? ` (${outOfView} not matched)` : ''}`);
         count();
     }
 
-    // Lengths this far apart are merged only when the track is ticked.
+    // Lengths this far apart are merged only one by one or when ticked.
     const far = ({ ours, theirs }) => Math.abs(ours.length - theirs.length) > 15000;
+    const open = entry => !entry.done && !entry.queued && entry.ours.recording !== entry.theirs.recording;
 
     // The pairs to merge: all that differ, or only the ticked ones.
     const chosen = () => {
         const ticked = new Set(mbtbTicks.ticked());
-        return [...pairs.values()].filter(entry => !entry.done && !entry.queued && entry.ours.recording !== entry.theirs.recording
+        return [...pairs.values()].filter(entry => open(entry)
             && (ticked.size ? ticked.has(entry.ours.recording) : !far(entry)));
     };
     function count() {
@@ -25370,63 +25513,176 @@ const mbtbTicks = (() => {
         const { ours, theirs } = entry;
         const span = mbtbEl('span', { className: 'mbtb-mmr' });
         entry.span = span;
-        const where = `${remote.media.length > 1 ? `${theirs.medium}.` : ''}${theirs.position}`;
-        const link = mbtbEl('a', { href: `/recording/${theirs.recording}`, title: theirs.credit }, `${where}. ${theirs.title}`);
-        const delta = Math.abs((ours.length ?? NaN) - (theirs.length ?? NaN)) / 1000;
-        const length = mbtbEl('span', { className: delta > 15 ? 'mbtb-far' : '',
-            title: !Number.isFinite(delta) ? 'length unknown' : delta > 15 ? `${delta.toFixed(1)} s apart: tick the track to merge it anyway` : `${delta.toFixed(1)} s apart` },
-            ` ${mbtbClock(theirs.length)}`);
         entry.state = mbtbEl('span');
         if (ours.recording === theirs.recording) {
             span.append('= same recording');
             span.classList.add('mbtb-done');
-        } else span.append('↔ ', link, length, entry.state);
+            return span;
+        }
+        const where = `${remote.media.length > 1 ? `${theirs.medium}.` : ''}${theirs.position}`;
+        const sameTitle = mbtbLoose(ours.title) === mbtbLoose(theirs.title);
+        const sameCredit = mbtbLoose(ours.credit) === mbtbLoose(theirs.credit);
+        const title = mbtbEl('a', { href: `/recording/${theirs.recording}`, target: '_blank' }, `${where}. `,
+            mbtbEl('span', { className: sameTitle ? 'mbtb-same' : '' }, theirs.title));
+        const delta = Math.abs((ours.length ?? NaN) - (theirs.length ?? NaN)) / 1000;
+        const grade = !Number.isFinite(delta) ? '' : delta > 15 ? 'mbtb-far' : delta > 4 ? 'mbtb-off' : delta > 0.5 ? 'mbtb-close' : 'mbtb-same';
+        const length = mbtbEl('span', { className: grade,
+            title: !Number.isFinite(delta) ? 'length unknown' : delta > 15 ? `${delta.toFixed(1)} s apart: merge it with its own button, or tick the track` : `${delta.toFixed(1)} s apart` },
+            mbtbClock(theirs.length));
+        entry.keep = mbtbEl('select', { title: 'Which recording stays' },
+            mbtbEl('option', { value: 'oldest' }, 'keep older'),
+            mbtbEl('option', { value: 'ours' }, 'keep this one'),
+            mbtbEl('option', { value: 'theirs' }, 'keep the other'));
+        entry.keep.value = keepAll;
+        entry.button = mbtbEl('button', { type: 'button', title: 'Merge only this pair; merges cannot be undone',
+            onclick: () => press(entry) }, 'Merge');
+        span.append('↔ ', theirs.video ? mbtbEl('span', { className: 'video', title: 'video' }) : '',
+            pendingRemote.has(theirs.recording) ? mbtbEl('span', { className: 'mp' }, title) : title,
+            ' by ', mbtbEl('span', { className: sameCredit ? 'mbtb-same' : '' }, theirs.credit), ' ', length,
+            entry.keep, entry.button, entry.state);
+        const key = `${ours.recording}|${theirs.recording}`;
+        if (merged.has(key)) showMerged(entry, merged.get(key));
         return span;
+    }
+
+    function showMerged(entry, edit) {
+        entry.done = true;
+        entry.button.remove();
+        entry.keep.disabled = true;
+        entry.span.classList.add('mbtb-done');
+        entry.state.replaceChildren(' merged', typeof edit === 'string'
+            ? mbtbEl('a', { href: `/edit/${edit}`, target: '_blank' }, ` edit ${edit}`) : '');
+    }
+
+    // No merge without a reason: it cannot be undone.
+    function noted() {
+        if (/[\p{L}\p{N}]/u.test(note.value)) return true;
+        note.focus();
+        tool.setStatus('Write an edit note first: merges cannot be undone.', 'bad');
+        return false;
     }
 
     // Merges cannot be undone: the first click asks, the second merges.
     function runAll() {
         const entries = chosen();
-        if (!entries.length) return;
+        if (!entries.length || !noted()) return;
         if (!mergeAll.dataset.armed) {
             mergeAll.dataset.armed = '1';
             mbtbWord(mergeAll, `Sure? Merge ${entries.length}`);
             setTimeout(() => { if (mergeAll.dataset.armed) count(); }, 4000);
             return;
         }
-        for (const entry of entries) {
-            entry.queued = true;
-            entry.state.textContent = ' queued';
-            queue.push(entry);
-        }
-        count();
+        entries.forEach(enqueue);
         next();
+    }
+
+    // The pair's own button: Merge (asks once), Unqueue, or Cancel.
+    function press(entry) {
+        if (entry === current) {
+            entry.cancel = true;
+            entry.button.disabled = true;
+            entry.state.textContent = ' cancelling...';
+        } else if (entry.queued) {
+            queue.splice(queue.indexOf(entry), 1);
+            reset(entry);
+            progress();
+        } else if (!noted()) {
+            return;
+        } else if (!entry.button.dataset.armed) {
+            entry.button.dataset.armed = '1';
+            entry.button.textContent = 'Sure?';
+            setTimeout(() => { if (entry.button.dataset.armed) reset(entry); }, 4000);
+        } else {
+            enqueue(entry);
+            next();
+        }
+    }
+
+    function reset(entry) {
+        entry.queued = false;
+        entry.cancel = false;
+        entry.tries = 0;
+        delete entry.button.dataset.armed;
+        entry.button.textContent = 'Merge';
+        entry.button.disabled = false;
+        entry.keep.disabled = false;
+        entry.state.textContent = '';
+    }
+
+    function enqueue(entry) {
+        delete entry.button.dataset.armed;
+        entry.queued = true;
+        entry.button.textContent = 'Unqueue';
+        entry.state.textContent = ' queued';
+        queue.push(entry);
+        progress();
+    }
+
+    function progress() {
+        const left = queue.length + (current ? 1 : 0);
+        document.title = left ? `${left}⌛ ${pageTitle}` : pageTitle;
+        emptyQueue.hidden = !queue.length;
+        // The tracklists cannot be realigned while merges are waiting.
+        [remoteInput, ...modes.map(entry => entry.radio)].forEach(node => { node.disabled = left > 0; });
+        offset.disabled = up.disabled = down.disabled = left > 0 || mode().radio.value !== 'order';
+        if (left) tool.setStatus(`${left} merge(s) queued`);
+        count();
     }
 
     async function next() {
         if (busy || !queue.length) return;
         busy = true;
-        const entry = queue.shift();
+        const entry = current = queue.shift();
+        entry.button.textContent = 'Cancel';
         entry.state.textContent = ' merging...';
+        progress();
+        let again = false;
         try {
-            await merge(entry);
-            entry.done = true;
-            entry.state.textContent = ' merged';
-            entry.span.classList.add('mbtb-done');
+            const edit = await merge(entry);
+            if (edit === false) reset(entry);
+            else {
+                merged.set(`${entry.ours.recording}|${entry.theirs.recording}`, edit);
+                entry.queued = false;
+                showMerged(entry, edit);
+            }
         } catch (error) {
-            entry.queued = false;
-            entry.state.textContent = ` not merged: ${error.message}`;
-            count();
+            entry.tries = (entry.tries || 0) + 1;
+            entry.failure = error.message;
+            if (entry.tries < 3 && !entry.cancel) again = true;
+            else {
+                reset(entry);
+                entry.state.textContent = ` not merged: ${error.message}`;
+            }
         }
-        const left = queue.length;
-        tool.setStatus(left ? `${left} merge(s) queued` : 'Merges done.', left ? '' : 'ok');
+        if (again) {
+            entry.state.textContent = ` retrying (${entry.failure})...`;
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            queue.unshift(entry);
+        }
+        current = null;
         busy = false;
+        progress();
+        if (!queue.length) tool.setStatus('Merges done.', 'ok');
         next();
     }
 
-    async function merge({ ours, theirs, how }) {
+    // The open "Merge recordings" edit for these two, if there is one.
+    async function openMergeEdit(a, b) {
+        const query = [['recording', a], ['recording', b]].map(([field, id], i) =>
+            `conditions.${i}.field=${field}&conditions.${i}.operator=%3D&conditions.${i}.name=${id}&conditions.${i}.args.0=${id}`).join('&');
+        const response = await fetch(`/search/edits?negation=0&combinator=and&${query}` +
+            '&conditions.2.field=type&conditions.2.operator=%3D&conditions.2.args=74' +
+            '&conditions.3.field=status&conditions.3.operator=%3D&conditions.3.args=1', { credentials: 'same-origin' });
+        const html = await response.text();
+        if (!html.includes('class="edit-list"')) return null;
+        return html.match(/>Edit #(\d+)/)?.[1] || true;
+    }
+
+    // Resolves to the edit number (or true), or false when cancelled.
+    async function merge(entry) {
+        const { ours, theirs, how, keep } = entry;
         const [ourId, theirId] = await Promise.all([mbtbRowId(ours.recording), mbtbRowId(theirs.recording)]);
-        const keepOurs = ourId < theirId; // the older recording stays
+        const keepOurs = keep.value === 'ours' || (keep.value === 'oldest' && ourId < theirId);
         const [target, source] = keepOurs ? [ours, theirs] : [theirs, ours];
         const [targetId, sourceId] = keepOurs ? [ourId, theirId] : [theirId, ourId];
         const [targetRelease, sourceRelease] = keepOurs ? [local, remote] : [remote, local];
@@ -25439,24 +25695,46 @@ const mbtbTicks = (() => {
         if (mbtbLoose(target.credit) === mbtbLoose(source.credit)) lines.push(`Same track artist “${target.credit}”.`);
         const gap = Math.abs((target.length ?? NaN) - (source.length ?? NaN));
         if (gap <= 4000) lines.push(`Track lengths ${gap < 1000 ? 'the same' : 'within 4 s'} (${mbtbClock(target.length)} / ${mbtbClock(source.length)}).`);
+        if (mbtbCredit(local['artist-credit']) === mbtbCredit(remote['artist-credit'])) lines.push(`Same release artist “${mbtbCredit(local['artist-credit'])}”.`);
+        if (mbtbLoose(local.title) === mbtbLoose(remote.title)) lines.push(`Same release title “${local.title}”.`);
         if (local['release-group']?.id && local['release-group'].id === remote['release-group']?.id) {
             lines.push(`Same release group: ${location.origin}/release-group/${local['release-group'].id}`);
         }
+        if (entry.tries) lines.push(`Retry ${entry.tries} (${entry.failure}).`);
         const what = `Merged recordings matched ${how} between two releases:\n${lines.join('\n')}`;
+        // A merge already open (an answer lost on the way) is not sent twice.
+        if (entry.tries) {
+            const sent = await openMergeEdit(targetId, sourceId);
+            if (sent) return sent;
+        }
         // The site's merge: queue both, then submit its merge form for them.
         const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
         const queued = new URLSearchParams([['add-to-merge', targetId], ['add-to-merge', sourceId]]);
         await fetch('/recording/merge_queue', { method: 'POST', credentials: 'same-origin', headers, body: queued });
+        if (entry.cancel) return false;
+        entry.button.disabled = true;
         const body = new URLSearchParams([['merge.merging.0', targetId], ['merge.merging.1', sourceId],
-            ['merge.target', targetId], ['merge.edit_note', mbtbNote('', what, MBTB_SCRIPT_URL)]]);
+            ['merge.target', targetId], ['merge.edit_note', mbtbNote(note.value.trim(), what, MBTB_SCRIPT_URL)]]);
         const response = await fetch('/recording/merge', { method: 'POST', credentials: 'same-origin', headers, body });
-        if (/\/merge(?:_queue)?\/?$/.test(new URL(response.url).pathname)) {
-            const html = await response.text();
-            const reason = new DOMParser().parseFromString(html, 'text/html')
-                .querySelector('#content .error, #page .error, .errors li')?.textContent.trim();
-            throw new Error(reason || 'MusicBrainz did not accept the merge');
-        }
+        const rejected = !response.ok || /\/merge(?:_queue)?\/?$/.test(new URL(response.url).pathname);
+        const edit = await openMergeEdit(targetId, sourceId).catch(() => null);
+        if (edit) return edit;
+        if (!rejected) return true;
+        const reason = new DOMParser().parseFromString(await response.text(), 'text/html')
+            .querySelector('#content .error, #page .error, .errors li')?.textContent.trim();
+        throw new Error(reason || 'MusicBrainz did not accept the merge');
     }
+
+    document.addEventListener('keydown', event => {
+        if (!event.ctrlKey || !event.shiftKey) return;
+        if (event.key.toLowerCase() === 'm') {
+            event.preventDefault();
+            tool.open();
+        } else if (!tool.panel.hidden && /^Arrow(Up|Down|Left|Right)$/.test(event.key)) {
+            event.preventDefault();
+            shift(/Up|Left/.test(event.key) ? -1 : 1);
+        }
+    });
 
     // Every recording of a release group, alike titles together.
     function releaseGroupList(rg) {
@@ -25476,38 +25754,62 @@ const mbtbTicks = (() => {
             } });
         async function build() {
             listTool.setStatus('Loading...');
-            const recordings = new Map();
-            for (let offsetNo = 0, total = 1; offsetNo < total; offsetNo += 25) {
-                const page = await mbtbWs(`release?release-group=${rg}&inc=recordings+isrcs+artist-credits&limit=25&offset=${offsetNo}`);
-                total = page['release-count'];
-                for (const release of page.releases) {
-                    for (const track of release.media.flatMap(medium => medium.tracks || [])) {
-                        const entry = recordings.get(track.recording.id) || { ...track.recording, releases: new Map() };
-                        entry.releases.set(release.id, release.title + (release.disambiguation ? ` (${release.disambiguation})` : ''));
-                        recordings.set(track.recording.id, entry);
-                    }
-                }
-                listTool.setStatus(`Loading... ${Math.min(offsetNo + 25, total)}/${total} releases`);
+            const recordings = [];
+            for (let offsetNo = 0, total = 1; offsetNo < total; offsetNo += 100) {
+                const page = await mbtbWs(`recording?query=rgid:${rg}&limit=100&offset=${offsetNo}`);
+                total = page.count;
+                recordings.push(...page.recordings);
+                listTool.setStatus(`Loading... ${recordings.length}/${total} recordings`);
+                if (!page.recordings.length) break;
             }
-            const rows = [...recordings.values()].sort((a, b) => mbtbLoose(a.title).localeCompare(mbtbLoose(b.title))
-                || (a.length ?? 0) - (b.length ?? 0));
+            const rows = recordings.sort((a, b) => Number(!!a.video) - Number(!!b.video)
+                || mbtbLoose(a.title).localeCompare(mbtbLoose(b.title)) || (a.length ?? 0) - (b.length ?? 0));
+            const alike = recording => `${!!recording.video} ${mbtbLoose(recording.title)}`;
             const counts = new Map();
-            rows.forEach(row => counts.set(mbtbLoose(row.title), (counts.get(mbtbLoose(row.title)) || 0) + 1));
+            rows.forEach(row => counts.set(alike(row), (counts.get(alike(row)) || 0) + 1));
+            // One line per release: track length, position, year, title.
+            const releaseList = recording => {
+                const list = (recording.releases || []).slice().sort((a, b) => String(a.date || '~').localeCompare(String(b.date || '~')));
+                const lines = list.map(release => {
+                    const medium = release.media?.[0];
+                    const track = medium?.track?.[0];
+                    const delta = Math.abs(recording.length - track?.length);
+                    const place = medium ? `${medium.position}.${track?.number ?? (medium['track-offset'] + 1)}` : '';
+                    return mbtbEl('div', {},
+                        mbtbEl('span', { className: delta > 15000 ? 'mbtb-far' : delta > 4000 ? 'mbtb-off' : '' }, mbtbClock(track?.length)), ' ',
+                        track ? mbtbEl('a', { href: `/track/${track.id}`, title: medium.format || '' }, place) : place,
+                        medium ? `/${medium['track-count']} ` : ' ', `${release.date?.slice(0, 4) || '????'} `,
+                        mbtbEl('a', { href: `/release/${release.id}`, className: release['release-group']?.id === rg ? '' : 'mbtb-close',
+                            title: release['release-group']?.id === rg ? '' : 'In another release group' }, release.title),
+                        release.disambiguation ? mbtbEl('span', { className: 'comment' }, ` (${release.disambiguation})`) : '');
+                });
+                if (lines.length > 5) {
+                    const rest = lines.slice(5);
+                    rest.forEach(line => { line.hidden = true; });
+                    lines.push(mbtbEl('button', { type: 'button', onclick: event => {
+                        rest.forEach(line => { line.hidden = false; });
+                        event.target.remove();
+                    } }, `show all (${list.length})`));
+                }
+                return lines;
+            };
             const boxes = [];
             const table = mbtbEl('table', { className: 'tbl mbtb-rg-recordings' },
                 mbtbEl('thead', {}, mbtbEl('tr', {}, mbtbEl('th', {}, ''), mbtbEl('th', {}, 'Recording'),
-                    mbtbEl('th', {}, 'Artist'), mbtbEl('th', {}, 'Length'), mbtbEl('th', {}, 'ISRCs'), mbtbEl('th', {}, 'Releases'))),
+                    mbtbEl('th', {}, 'Artist'), mbtbEl('th', {}, 'ISRCs'), mbtbEl('th', {}, 'Length'), mbtbEl('th', {}, 'Releases'))),
                 mbtbEl('tbody', {}, rows.map((recording, i) => {
                     const box = mbtbEl('input', { type: 'checkbox', value: recording.id });
                     boxes.push(box);
-                    return mbtbEl('tr', { className: `${i % 2 ? 'even' : 'odd'}${counts.get(mbtbLoose(recording.title)) > 1 ? ' mbtb-alike' : ''}` },
-                        mbtbEl('td', {}, box),
-                        mbtbEl('td', {}, mbtbEl('a', { href: `/recording/${recording.id}` }, recording.title),
+                    return mbtbEl('tr', { className: `${i % 2 ? 'even' : 'odd'}${counts.get(alike(recording)) > 1 ? ' mbtb-alike' : ''}` },
+                        mbtbEl('td', {}, box, ' ', mbtbEl('code', {}, recording.id.slice(0, 8))),
+                        mbtbEl('td', {}, recording.video ? mbtbEl('span', { className: 'video', title: 'This recording is a video' }) : '',
+                            mbtbEl('a', { href: `/recording/${recording.id}`, target: '_blank' }, recording.title),
                             recording.disambiguation ? mbtbEl('span', { className: 'comment' }, ` (${recording.disambiguation})`) : null),
                         mbtbEl('td', {}, mbtbCredit(recording['artist-credit'])),
+                        mbtbEl('td', {}, (recording.isrcs || []).map(isrc => isrc.id || isrc).map(isrc =>
+                            mbtbEl('div', {}, mbtbEl('a', { href: `/isrc/${isrc}` }, isrc)))),
                         mbtbEl('td', {}, mbtbClock(recording.length)),
-                        mbtbEl('td', {}, (recording.isrcs || []).join(', ')),
-                        mbtbEl('td', { title: [...recording.releases.values()].join('\n') }, String(recording.releases.size)));
+                        mbtbEl('td', {}, releaseList(recording)));
                 })));
             const queueSelected = mbtbUi.button('Merge ticked', async () => {
                 const ids = await Promise.all(boxes.filter(box => box.checked).map(box => mbtbRowId(box.value)));
@@ -25517,6 +25819,12 @@ const mbtbTicks = (() => {
             view.replaceChildren(table, mbtbUi.buttons(queueSelected));
             listTool.setStatus(`${rows.length}`);
         }
+        document.addEventListener('keydown', event => {
+            if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'm' && view.hidden) {
+                event.preventDefault();
+                listTool.item.querySelector('a')?.click();
+            }
+        });
     }
 })();
 
