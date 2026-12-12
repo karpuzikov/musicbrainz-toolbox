@@ -1228,7 +1228,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const button = document.createElement('button');
             button.type = 'button';
             button.id = BUTTON_ID;
-            button.className = 'negative';
+            button.className = 'styled-button negative';
             button.textContent = 'Remove all external links';
             button.addEventListener('click', () => removeAllExternalLinks(button));
     
@@ -8697,7 +8697,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 list.hidden = !list.hidden;
                 event.currentTarget.textContent = list.hidden ? 'Show results' : 'Hide results';
             });
-            const toggle = mbtbEl('button', { type: 'button', style: 'position:absolute;right:0;bottom:0;margin:0' }, 'Recording matcher ▾');
+            const toggle = mbtbEl('button', { type: 'button', className: 'styled-button', style: 'position:absolute;right:0;bottom:0;margin:0' }, 'Recording matcher ▾');
             toggle.setAttribute('aria-expanded', 'false');
             const show = open => {
                 panel.hidden = !open;
