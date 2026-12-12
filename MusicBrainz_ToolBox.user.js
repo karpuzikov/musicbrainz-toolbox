@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.158
+// @version      1.0.159
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9223,9 +9223,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const STYLE_ID = 'mb-toolbox-apple-release-link-style';
         const CACHE_KEY = 'mb-toolbox-apple-release-links-v2';
         const FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
-        const MISSING_TTL = 15 * 1000;
+        const MISSING_TTL = 30 * 60 * 1000;
+        // After returning from the edit page, re-check an unlinked album at most this often.
+        const RECHECK_AFTER = 60 * 1000;
         const MAX_CACHE_ENTRIES = 500;
-        const REQUEST_INTERVAL = 1100;
+        const REQUEST_INTERVAL = 1000;
         const HARMONY_URL = 'https://harmony.pulsewidth.org.uk/';
         const HARMONY_LOGO_SVG = "<svg viewBox=\"0 0 200 200\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><defs><linearGradient id=\"mbtb-harmony-gradient\" x1=\"-51.64\" y1=\"190.18\" x2=\"287.01\" y2=\"-2.23\" gradientUnits=\"userSpaceOnUse\"><stop offset=\".29\" stop-color=\"#ffb92c\"/><stop offset=\"1\" stop-color=\"#c45555\"/></linearGradient></defs><path fill=\"#c45555\" d=\"M68.08 122.59c4.17 2.66 9.11 4.23 14.42 4.23 14.82 0 26.84-12.02 26.84-26.84S97.32 73.14 82.5 73.14c-5.35 0-10.31 1.58-14.5 4.28-.31.02-.63.02-.94.02-2.42 0-4.85-.49-6.9-1.86-2.99-1.99-4.29-6.45-4.77-11.01V21.54L7.74 48.87v102.25l47.64 27.34v-43.03c.49-4.57 1.78-9.02 4.77-11.01 2.06-1.37 4.48-1.86 6.9-1.86.34 0 .68 0 1.02.03Z\"/><path fill=\"url(#mbtb-harmony-gradient)\" d=\"M63.67 175.1v-39.19c.38-3.11 1.04-4.35 1.25-4.68.26-.13.6-.23 1-.29 5.1 2.74 10.78 4.18 16.58 4.18 19.37 0 35.13-15.76 35.13-35.13S101.87 64.86 82.5 64.86c-5.83 0-11.53 1.45-16.64 4.21-.38-.06-.69-.16-.94-.28-.21-.33-.87-1.57-1.25-4.68V24.9L107.08 0l85.18 48.87v102.25L107.08 200l-43.4-24.9Z\"/></svg>";
 
@@ -9234,7 +9236,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         let currentLookupAt = 0;
         let lookupInFlight = false;
         let requestGeneration = 0;
-        let lastRequestAt = 0;
+        let nextSlotAt = 0;
         let scanQueued = false;
 
         function appleAlbumInfoFromLocation() {
@@ -9319,10 +9321,13 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return new Promise(resolve => setTimeout(resolve, ms));
         }
 
-        async function throttleMusicBrainz() {
-            const wait = Math.max(0, REQUEST_INTERVAL - (Date.now() - lastRequestAt));
-            if (wait) await sleep(wait);
-            lastRequestAt = Date.now();
+        // One MusicBrainz request per second, strictly in order, even when
+        // several lookups run at once.
+        function throttleMusicBrainz() {
+            const now = Date.now();
+            const at = Math.max(now, nextSlotAt);
+            nextSlotAt = at + REQUEST_INTERVAL;
+            return sleep(at - now);
         }
 
         function requestJson(url) {
@@ -9521,31 +9526,32 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             if (cached) return cached;
 
             try {
+                // The barcode comes from Apple, not MusicBrainz: start it now
+                // so it is ready by the time MusicBrainz is asked about it.
+                const barcodePromise = __mbToolBoxAppleAlbumBarcode(info)
+                    .catch(() => '');
+
                 // Fast path: exact URL for the storefront currently being viewed.
                 let releases = await lookupMusicBrainzResources([
                     info.musicBrainzResource,
                 ]);
 
                 if (!releases.length) {
-                    // Storefront-independent lookup:
-                    // https://music.apple.com/*/album/*/<catalog-id>
-                    // https://music.apple.com/*/album/<catalog-id>
-                    const resources =
-                        await searchAppleMusicResourcesByAlbumId(info.id);
-                    if (resources.length) {
-                        releases = await lookupMusicBrainzResources(resources);
-                    }
-                }
-
-                if (!releases.length) {
-                    const barcode =
-                        await __mbToolBoxAppleAlbumBarcode(info);
-                    if (barcode) {
-                        releases =
-                            await searchMusicBrainzReleasesByBarcode(
-                                barcode
-                            );
-                    }
+                    // Storefront-independent URL search and barcode search are
+                    // queued together (still one request per second).
+                    const [byUrl, byBarcode] = await Promise.all([
+                        searchAppleMusicResourcesByAlbumId(info.id).then(
+                            resources => resources.length
+                                ? lookupMusicBrainzResources(resources)
+                                : []
+                        ),
+                        barcodePromise.then(barcode =>
+                            barcode
+                                ? searchMusicBrainzReleasesByBarcode(barcode)
+                                : []
+                        ),
+                    ]);
+                    releases = byUrl.length ? byUrl : byBarcode;
                 }
 
                 storeCachedReleases(info.key, releases);
@@ -9811,7 +9817,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         release =>
                             release?.linkState === 'unlinked'
                     )
-                )
+                ) &&
+                Date.now() - currentLookupAt >= RECHECK_AFTER
             ) {
                 refreshCurrentAlbum(true);
             }
@@ -9828,7 +9835,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         release =>
                             release?.linkState === 'unlinked'
                     )
-                )
+                ) &&
+                Date.now() - currentLookupAt >= RECHECK_AFTER
             ) {
                 refreshCurrentAlbum(true);
             }
