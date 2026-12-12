@@ -304,3 +304,10 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Narrow windows: titles in tables with the relationship column may wrap as a last resort instead of the page scrolling sideways.
 - Rejected by the user, not yet redesigned: Edit disambiguation, Submit ISRCs, Mark as video, Merge recordings, header page buttons.
 - Checked in the built-in browser at 800 and ~1000 px with saving blocked. NOT RUN: real Tampermonkey, any submit, other artist tabs.
+
+## 2026-12-12 - v1.0.184 actions live where MusicBrainz keeps its own - Under construction ⚠️
+- User rule: added functions blend into existing UI; no separate "ToolBox:" bar or header buttons where the page already has a place.
+- Link actions (Repeat edit, Check barcodes, List recordings, fix wrong recordings, disc ID lengths) are sidebar links under "Editing" (under "Raw edit data" on edit pages).
+- The site's own sidebar links and other scripts' boxes are no longer moved into the header.
+- Still on their own controls: tracklist tools (rejected, to be redesigned) and panel tools (Import credits).
+- Checked: edit 159505470, a release page, a release group, saving blocked. NOT RUN: real Tampermonkey, clicking the moved links through, disc ID and fix-recording pages, pages without a sidebar.
