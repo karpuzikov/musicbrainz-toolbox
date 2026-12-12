@@ -7338,7 +7338,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
             #mb-safe-recording-matcher {
                 position: absolute;
-                top: 1.2em;
+                top: .2em;
                 right: 0;
                 z-index: 100;
                 box-sizing: border-box;
@@ -8669,9 +8669,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             if (document.getElementById('mb-safe-recording-matcher')) return true;
             const container = document.querySelector('#recordings .changes');
             if (!container) return false;
-            const options = document.getElementById('update-all-recording-titles')?.closest('fieldset');
-            const heading = options?.querySelector(':scope > legend');
-            if (!heading) return false;
+            const tracklist = document.getElementById('track-recording-assignation');
+            if (!tracklist) return false;
             mbtbUi.addStyle(); // for the page's background colour
             const panel = document.createElement('div');
             panel.id = 'mb-safe-recording-matcher';
@@ -8698,22 +8697,27 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 list.hidden = !list.hidden;
                 event.currentTarget.textContent = list.hidden ? 'Show results' : 'Hide results';
             });
-            const toggle = mbtbEl('button', { type: 'button', style: 'margin-left:.5em;font-weight:normal' }, 'Recording matcher ▾');
+            const toggle = mbtbEl('button', { type: 'button', style: 'position:absolute;right:0;bottom:0;margin:0' }, 'Recording matcher ▾');
             toggle.setAttribute('aria-expanded', 'false');
             const show = open => {
                 panel.hidden = !open;
                 toggle.setAttribute('aria-expanded', String(open));
             };
             toggle.addEventListener('click', () => show(panel.hidden));
-            options.addEventListener('keydown', event => { if (event.key === 'Escape') show(false); });
+            // Zero height: the button sits on the Tracklist heading's line, above the fold.
+            const host = mbtbEl('div', { style: 'position:relative;height:0' });
+            host.addEventListener('keydown', event => { if (event.key === 'Escape') show(false); });
             // The button says so while a run goes on with the box closed.
             const stopButton = panel.querySelector('.mb-safe-stop');
             new MutationObserver(() => {
                 toggle.textContent = stopButton.hidden ? 'Recording matcher ▾' : 'Recording matcher… ▾';
             }).observe(stopButton, { attributes: true, attributeFilter: ['hidden'] });
-            heading.append(toggle);
-            options.style.position = 'relative';
-            options.append(panel);
+            host.append(toggle, panel);
+            tracklist.before(host);
+            // The editor redraws a medium's box, so put the controls back if it does.
+            new MutationObserver(() => {
+                if (!host.isConnected) document.getElementById('track-recording-assignation')?.before(host);
+            }).observe(document.getElementById('recordings'), {childList: true, subtree: true});
             updateDuplicateHighlights();
             migrateLocalIsrcChoices();
             updateGithubCacheButton(panel);
@@ -10745,6 +10749,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     'td.' + CELL_CLASS + ' { white-space: normal; min-width: 20px; }',
                     // At most REL_COLUMNS logos on a line; fewer when the table is crowded.
                     'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: flex; flex-wrap: wrap; max-width: ' + (REL_COLUMNS * 20) + 'px; }',
+                    // Crowded tables must not stack the logos one per line.
+                    'td.' + CELL_CLASS + ' .mbtb-rel-grid:has(> :nth-child(2)) { min-width: 40px; }',
+                    'td.' + CELL_CLASS + ' .mbtb-rel-grid:has(> :nth-child(4)) { min-width: 60px; }',
                     // MusicBrainz lets titles break anywhere, so an added column would
                     // squeeze them to a few letters: break between words and keep a width.
                     'table.tbl:has(th.' + HEAD_CLASS + ') a.wrap-anywhere { overflow-wrap: break-word; word-break: normal; }',
