@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.182
+// @version      1.0.183
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -189,7 +189,28 @@ const mbtbIconButton = (icon, word, title, onClick, className = '') => {
         mbtbIconImg(icon, 12), mbtbEl('span', { className: 'mbtb-word' }, word));
 };
 const mbtbWord = (button, word) => { button.querySelector('.mbtb-word').textContent = word; };
+// A line over the first release event: cell 1 is above the date, cell 3 above the country.
+const mbtbEventHead = fieldset => {
+    const body = fieldset?.querySelector('table.row-form > tbody');
+    if (!body) return null;
+    let row = body.querySelector(':scope > tr.mbtb-event-head');
+    if (!row) {
+        row = mbtbEl('tr', { className: 'mbtb-event-head' }, mbtbEl('td'), mbtbEl('td'), mbtbEl('td'), mbtbEl('td'));
+        body.prepend(row);
+    }
+    return row.cells;
+};
 const MBTB_ON_MB = /^(?:beta\.)?musicbrainz\.(?:org|eu)$/i.test(location.hostname);
+// MusicBrainz's Edit buttons (and other text buttons in table rows) at the
+// size of the script's own buttons.
+if (MBTB_ON_MB) {
+    const style = document.createElement('style');
+    style.textContent = `
+        button.open-ac, button.edit-track-recording,
+        table td > button:not(.icon):not(.with-label):not(.mbtb-mini) {
+            height: 20px; min-height: 0; box-sizing: border-box; padding: 0 5px; font-size: 11px; line-height: 1; }`;
+    document.documentElement.append(style);
+}
 const mbtbUi = (() => {
     let list = null;
     let styled = false;
@@ -234,6 +255,7 @@ const mbtbUi = (() => {
             button.styled-button.mbtb-mini:disabled { opacity: .45; cursor: default; }
             button.styled-button.mbtb-mini[hidden] { display: none; }
             .mbtb-inline button.styled-button.mbtb-mini { margin: 0; }
+            tr.mbtb-event-head button.styled-button.mbtb-mini { margin: 0; }
             ul.tabs .mbtb-panel p { margin: 0 0 6px; }
             ul.tabs .mbtb-panel textarea, ul.tabs .mbtb-panel input[type="text"] { width: 100%; box-sizing: border-box; }
             ul.tabs .mbtb-panel .buttons { margin: 6px 0 0; }
@@ -1348,8 +1370,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
         function syncButton() {
             const fieldset = getReleaseEventFieldset();
-            const add = fieldset?.querySelector('button[data-click="addReleaseEvent"]');
-            if (!add) return;
+            const head = mbtbEventHead(fieldset);
+            if (!head) return;
 
             const text = date => [date.year.value, date.month.value, date.day.value].join('-');
             const dates = getDateRows(fieldset).map(text);
@@ -1361,7 +1383,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     () => fillDates(button));
                 button.id = BUTTON_ID;
             }
-            if (button.parentElement !== add.parentElement) add.after(button);
+            if (button.parentElement !== head[1]) head[1].append(button);
         }
 
         document.addEventListener('input', () => setTimeout(syncButton), true);
@@ -1529,7 +1551,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 () => replaceEvents(button));
             button.id = BUTTON_ID;
     
-            addReleaseEvent.insertAdjacentElement('afterend', button);
+            mbtbEventHead(fieldset)?.[3].append(button);
         }
     
         addButton();
@@ -10799,7 +10821,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 'mashes up': ['magnet', () => 'mash-up of', n => `${n} mash-up${n > 1 ? 's' : ''}`],
                 remaster: ['release', () => 'remaster of', n => `${n} remaster${n > 1 ? 's' : ''}`],
             };
-            function addBadges(cell, entity, childType) {
+            function badgesFor(entity, childType) {
                 const groups = new Map(); // "type|direction|target type" -> targets
                 for (const relation of entity.relations || []) {
                     const target = relation.release_group || relation.release;
@@ -10810,7 +10832,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     if (!groups.has(key)) groups.set(key, new Map());
                     groups.get(key).set(target.id, target.title);
                 }
-                if (!groups.size) return;
+                if (!groups.size) return null;
                 const box = mbtbEl('span', { className: 'mbtb-badges' });
                 for (const [key, targets] of groups) {
                     const [type, direction, sub] = key.split('|');
@@ -10818,34 +10840,37 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     const word = direction === 'forward' ? forward(targets.size)
                         : backward(targets.size, sub === 'Single' ? 'single' : sub);
                     const only = targets.size === 1 ? targets.keys().next().value : null;
-                    box.append(' ', mbtbEl('a', { className: 'mbtb-badge',
+                    box.append(mbtbEl('a', { className: 'mbtb-badge',
                         href: `/${childType}/${only || entity.id}`,
                         title: `${type}:\n${[...targets.values()].join('\n')}` }, mbtbIconImg(icon, 12), word));
                 }
-                cell.append(box);
+                return box;
             }
             async function artistRelationships({ parentMbid, childType }) {
                 if (childType === 'work') return;
-                const cells = new Map();
-                for (const link of document.querySelectorAll(`#content table.tbl > tbody > tr > td a[href^="/${childType}/"]`)) {
-                    const id = link.getAttribute('href').match(new RegExp(`^/${childType}/(${UUID})$`, 'i'))?.[1];
-                    if (id) cells.set(id, link.closest('td'));
-                }
+                // The column is added with the first relationship found.
+                let cells = null;
+                const shown = [...document.querySelectorAll(`#content table.tbl > tbody > tr > td a[href^="/${childType}/"]`)]
+                    .map(link => link.getAttribute('href').match(new RegExp(`^/${childType}/(${UUID})$`, 'i'))?.[1])
+                    .filter(Boolean);
                 const style = document.createElement('style');
                 style.textContent = `
-                    .mbtb-badges { font-size: 11px; white-space: nowrap; }
-                    table.mbtb-squeeze .mbtb-badges { white-space: normal; }
-                    a.mbtb-badge { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; opacity: .8;
-                        white-space: nowrap; vertical-align: middle; }`;
+                    .mbtb-badges { display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 11px; }
+                    td.${CELL_CLASS} a.mbtb-badge { display: inline-flex; align-items: center; gap: 2px; margin: 0;
+                        white-space: nowrap; }`;
                 document.head.append(style);
                 // The web service's order differs from the page's, so read on
                 // until every row shown has been met.
-                const missing = new Set(cells.keys());
+                const missing = new Set(shown);
                 for (let offset = 0, total = 1; offset < total && missing.size; offset += 100) {
                     const data = await mbtbWs(`${childType}?artist=${parentMbid}&inc=${childType}-rels&limit=100&offset=${offset}`);
                     total = data[`${childType}-count`];
                     for (const entity of data[`${childType}s`] || []) {
-                        if (missing.delete(entity.id)) addBadges(cells.get(entity.id), entity, childType);
+                        if (!missing.delete(entity.id)) continue;
+                        const box = badgesFor(entity, childType);
+                        if (!box) continue;
+                        cells ||= prepareTables(childType, 'Relationships');
+                        for (const cell of cells.get(entity.id) || []) cell.append(box.cloneNode(true));
                     }
                 }
             }
@@ -10872,7 +10897,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 return null;
             }
 
-            function prepareTables(childType) {
+            function prepareTables(childType, label = 'Links') {
                 const cellsByMbid = new Map();
 
                 for (const table of document.querySelectorAll('table.tbl')) {
@@ -10891,7 +10916,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     if (headerCell && !header.querySelector('.' + HEAD_CLASS)) {
                         const th = document.createElement('th');
                         th.className = HEAD_CLASS;
-                        th.textContent = 'Links';
+                        th.textContent = label;
                         th.title = 'Relationships';
                         headerCell.insertAdjacentElement('afterend', th);
                     }
@@ -24245,7 +24270,9 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         td.mbtb-name > a, td.mbtb-name > bdi, td.mbtb-name > span > a, td.mbtb-name > .name-variation > a { white-space: nowrap; }
         /* No room: first the other columns wrap, then only the long names. */
         table.mbtb-squeeze td:not(.mbtb-one-line):not(.mbtb-name) { white-space: normal !important; }
-        table.mbtb-wrap-long td.mbtb-long, table.mbtb-wrap-long td.mbtb-long a, table.mbtb-wrap-long td.mbtb-long bdi { white-space: normal; }`;
+        table.mbtb-wrap-long td.mbtb-long, table.mbtb-wrap-long td.mbtb-long a, table.mbtb-wrap-long td.mbtb-long bdi { white-space: normal; }
+        /* Last resort, where an added column would push the page sideways. */
+        table.mbtb-wrap-all td.mbtb-one-line, table.mbtb-wrap-all td.mbtb-one-line a, table.mbtb-wrap-all td.mbtb-one-line bdi { white-space: normal; }`;
     document.head.append(style);
     const NAME = /^(?:title|release|release group|recording|work|name|artist)$/i;
     function apply() {
@@ -24279,10 +24306,11 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     function fit() {
         const tables = [...document.querySelectorAll('#content table.tbl')];
         const overflows = () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
-        tables.forEach(table => table.classList.remove('mbtb-squeeze', 'mbtb-wrap-long'));
-        for (const step of ['mbtb-squeeze', 'mbtb-wrap-long']) {
+        tables.forEach(table => table.classList.remove('mbtb-squeeze', 'mbtb-wrap-long', 'mbtb-wrap-all'));
+        for (const step of ['mbtb-squeeze', 'mbtb-wrap-long', 'mbtb-wrap-all']) {
             if (!overflows()) return;
-            tables.forEach(table => table.classList.add(step));
+            tables.filter(table => step !== 'mbtb-wrap-all' || table.querySelector('th.mbtb-relationship-shortcuts-head'))
+                .forEach(table => table.classList.add(step));
         }
     }
     let queued = false;
