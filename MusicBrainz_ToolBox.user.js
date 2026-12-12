@@ -10751,7 +10751,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: flex; flex-wrap: wrap; max-width: ' + (REL_COLUMNS * 20) + 'px; }',
                     // Crowded tables must not stack the logos one per line.
                     'td.' + CELL_CLASS + ' .mbtb-rel-grid:has(> :nth-child(2)) { min-width: 40px; }',
-                    'td.' + CELL_CLASS + ' .mbtb-rel-grid:has(> :nth-child(7)) { min-width: 60px; }',
                     // MusicBrainz lets titles break anywhere, so an added column would
                     // squeeze them to a few letters: break between words and keep a width.
                     'table.tbl:has(th.' + HEAD_CLASS + ') a.wrap-anywhere { overflow-wrap: break-word; word-break: normal; }',
