@@ -315,3 +315,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-12 - v1.0.185 tracklist tools - Under construction ⚠️
 - User-chosen design: the five tracklist tools are sidebar links under "Editing"; "Edit disambiguation" copies murdos's set-recording-comments layout (X11, Michael Wiencek): a field beside every title, "Set all visible comments to", edit note, votable, submit. ISRC, video and merge use the same form style under "Tracklist".
 - Checked on one release with saving blocked. NOT RUN: real submit, real Tampermonkey, multi-disc, scan wrong recordings.
+
+## 2026-12-12 - v1.0.186 mixed Latin/Cyrillic letters - Under construction ⚠️
+- Ported "MusicBrainz Ukrainian mixed-script detector" (MIT, greasyfork 578119): mixed words highlighted in tracklists and lists.
+- Added one-click fix: sidebar "Fix mixed letters (N)" on release and artist recordings pages submits corrected recording titles after showing old → new; release editor "Fix mixed letters" button rewrites release and track titles (user reviews and submits). Artist names and credits are not changed. Words with a letter that has no look-alike are left highlighted.
+- Checked with faked titles and saving blocked. NOT RUN: real submit, a real mixed-script release, artist recordings page, release add page, real Tampermonkey.

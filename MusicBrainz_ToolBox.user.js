@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.185
+// @version      1.0.186
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24354,7 +24354,7 @@ const mbtbTrackBar = (() => {
                 onClose?.();
             },
         };
-        const heading = document.querySelector('#content h2.tracklist');
+        const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
         if (heading) {
             addStyle();
             entry = mbtbUi.tool({ label, title, order, onClick: () => (panel.hidden ? api.open() : api.close()) });
@@ -24395,6 +24395,157 @@ function mbtbReleaseData(gid, inc = 'recordings+artist-credits+release-groups') 
 const mbtbCredit = credit => (credit || []).map(name => `${name.name}${name.joinphrase || ''}`).join('');
 const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
     .replace(/[‘’´`]/g, "'").replace(/[“”„]/g, '"').replace(/[‐-―]/g, '-').replace(/\s+/g, ' ').trim();
+
+// ---------------------------------------------------------------------------
+// Mixed-script words: Latin letters inside Cyrillic words (and the reverse) are
+// highlighted, after "MusicBrainz Ukrainian mixed-script detector" (MIT,
+// greasyfork.org/scripts/578119), and fixed in one click: release and recording
+// pages lists submit the recording titles; the release editor rewrites the
+// release and track titles.
+const mbtbMixed = (() => {
+    const LATIN = 'ABCEHIKMOPTXYaceiopxyÏïËë';
+    const CYRILLIC = 'АВСЕНІКМОРТХУасеіорхуЇїЁё';
+    const toCyrillic = new Map([...LATIN].map((letter, i) => [letter, CYRILLIC[i]]));
+    const toLatin = new Map([...CYRILLIC].map((letter, i) => [letter, LATIN[i]]));
+    const WORD = /[\p{L}\p{M}]+/gu;
+    const isCyrillic = letter => /\p{Script=Cyrillic}/u.test(letter);
+    const isLatin = letter => /\p{Script=Latin}/u.test(letter);
+    const mixed = word => [...word].some(isCyrillic) && [...word].some(isLatin);
+    // The word in one script; unchanged when a letter has no look-alike.
+    function fixWord(word) {
+        if (!mixed(word)) return word;
+        const letters = [...word.normalize('NFC')];
+        const latin = letters.filter(isLatin);
+        const cyrillic = letters.filter(isCyrillic);
+        const swap = map => letters.map(letter => map.get(letter) || letter).join('');
+        const canCyrillic = latin.every(letter => toCyrillic.has(letter));
+        const canLatin = cyrillic.every(letter => toLatin.has(letter));
+        if (canCyrillic && (!canLatin || cyrillic.length >= latin.length)) return swap(toCyrillic);
+        return canLatin ? swap(toLatin) : word;
+    }
+    return {
+        has: text => (String(text).match(WORD) || []).some(mixed),
+        words: text => (String(text).match(WORD) || []).filter(mixed),
+        fix: text => String(text).replace(WORD, fixWord),
+        WORD, mixed,
+    };
+})();
+
+(() => {
+    if (!MBTB_ON_MB) return;
+    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+    const WHAT = 'Changed: look-alike Latin/Cyrillic letters in mixed-script words';
+    const style = document.createElement('style');
+    style.textContent = `
+        .mbtb-mixed { background: rgba(255, 0, 0, 0.18); border-bottom: 2px dotted red; border-radius: 2px; cursor: help; }`;
+    document.head.append(style);
+
+    // Release editor: one button in each medium's own row of buttons.
+    if (/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) {
+        const inputs = () => [...document.querySelectorAll('#release-editor input.track-name, #release-editor input#name')];
+        const set = (input, value) => {
+            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        function fixAll(button) {
+            const wrong = inputs().filter(input => mbtbMixed.fix(input.value) !== input.value);
+            wrong.forEach(input => set(input, mbtbMixed.fix(input.value)));
+            const note = document.querySelector('#edit-note-text, textarea.edit-note');
+            if (wrong.length && note) set(note, mbtbNote(note.value, WHAT, SCRIPT));
+            button.textContent = `Fixed ${wrong.length}`;
+            setTimeout(() => { button.textContent = 'Fix mixed letters'; sync(); }, 1500);
+        }
+        function sync() {
+            const useful = inputs().some(input => mbtbMixed.fix(input.value) !== input.value);
+            for (const swap of document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')) {
+                let button = swap.parentElement.querySelector(':scope > .mbtb-fix-mixed');
+                if (!button) {
+                    button = mbtbEl('button', { type: 'button', className: 'mbtb-fix-mixed' }, 'Fix mixed letters');
+                    button.addEventListener('click', () => fixAll(button));
+                    swap.after(' ', button);
+                }
+                if (button.hidden === useful) button.hidden = !useful;
+            }
+        }
+        let queued = false;
+        const later = () => {
+            if (queued) return;
+            queued = true;
+            setTimeout(() => { queued = false; sync(); }, 200);
+        };
+        document.addEventListener('input', later, true);
+        new MutationObserver(later).observe(document.body, { childList: true, subtree: true });
+        sync();
+        return;
+    }
+
+    // Lists: highlight the mixed words in titles.
+    const TITLES = ['.title a', '.title bdi', '.name-variation a', '.name-variation bdi', 'a > bdi']
+        .map(selector => `#content table.tbl.medium ${selector}, #content table.tbl.mergeable-table ${selector}`).join(', ');
+    function mark(node) {
+        const text = node.nodeValue;
+        if (node.parentElement.closest('.mbtb-mixed') || !mbtbMixed.has(text)) return;
+        const parts = [];
+        let end = 0;
+        for (const match of text.matchAll(mbtbMixed.WORD)) {
+            const word = match[0];
+            if (!mbtbMixed.mixed(word)) continue;
+            parts.push(text.slice(end, match.index), mbtbEl('span', { className: 'mbtb-mixed',
+                title: `Latin letters: ${[...new Set(word.match(/\p{Script=Latin}/gu))].join(', ')}` }, word));
+            end = match.index + word.length;
+        }
+        parts.push(text.slice(end));
+        node.replaceWith(...parts);
+    }
+    function highlight() {
+        document.querySelectorAll(TITLES).forEach(element => {
+            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            const nodes = [];
+            while (walker.nextNode()) nodes.push(walker.currentNode);
+            nodes.forEach(mark);
+        });
+    }
+    highlight();
+    let queued = false;
+    new MutationObserver(() => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; highlight(); });
+    }).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
+
+    // The fix: recording titles of a release, or of an artist's recordings list.
+    if (!mbtbLoggedIn()) return;
+    async function recordings() {
+        if (MBTB_RELEASE_ID) {
+            const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
+            return release.media.flatMap(medium => medium.tracks || []).map(track => [track.recording.id, track.recording.title]);
+        }
+        if (!/^\/artist\/[0-9a-f-]{36}\/recordings\/?$/i.test(location.pathname)) return [];
+        return [...document.querySelectorAll('#content table.tbl a[href^="/recording/"]')]
+            .map(link => [link.getAttribute('href').match(/^\/recording\/([0-9a-f-]{36})$/i)?.[1], link.textContent])
+            .filter(([gid]) => gid);
+    }
+    (async () => {
+        const wrong = [...new Map(await recordings())].filter(([, title]) => mbtbMixed.fix(title) !== title);
+        if (!wrong.length) return;
+        const submit = mbtbFormButton('Submit changes', '', () => send().catch(error => {
+            tool.setStatus(error.message, 'bad');
+            submit.disabled = false;
+        }));
+        const tool = mbtbTrackBar({ label: `Fix mixed letters (${wrong.length})`, order: 6,
+            title: 'Fix recording titles that mix Latin and Cyrillic letters' });
+        tool.set(...wrong.map(([gid, title]) => [`${title} →`,
+            mbtbEl('a', { href: `/recording/${gid}` }, mbtbMixed.fix(title))]), ['', submit]);
+        async function send() {
+            submit.disabled = true;
+            tool.setStatus('Submitting...');
+            await mbtbCreateEdits(wrong.map(([gid, title]) => ({ edit_type: 72, to_edit: gid, name: mbtbMixed.fix(title) })),
+                mbtbNote('', `${WHAT}:\n${wrong.map(([, title]) => `${title} → ${mbtbMixed.fix(title)}`).join('\n')}`, SCRIPT));
+            tool.setStatus(`${wrong.length} submitted`, 'ok');
+        }
+    })().catch(error => console.warn('[MusicBrainz ToolBox] mixed letters', error));
+})();
 
 // ---------------------------------------------------------------------------
 // Sortable tables (after loujine's "Display sort button on table columns"):
