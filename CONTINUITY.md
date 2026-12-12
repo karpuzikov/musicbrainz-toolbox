@@ -413,3 +413,9 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-12 - v1.0.209 settings on the preferences page - Under construction ⚠️
 - The Tampermonkey menu has one entry, "Settings", opening /account/preferences#mbtb-settings; the "ToolBox" section there has every former menu option (sidebar ones in two columns) and saves on tick.
 - Checked on a local copy of the form: 38 boxes, one menu entry, a tick saves the right key. NOT RUN: the real preferences page (test loader blocked there), real Tampermonkey.
+
+## 2026-12-12 - v1.0.210 layout sweep - Under construction ⚠️
+- Release editor: the recording's differing title/artist sits beside its field (no extra row per track); restored when the artist field re-renders; three-digit track numbers fit.
+- Recording comment sits on the title line; Submit ISRCs, Scan wrong recordings and other tools work on /release/<id>/disc/<n>.
+- Sidebar 200px ("Born" on one line); link logos in one line unless the table is crowded.
+- Swept (with/without script) artist, release group, release, recording, work, label, area, place, event, series, cover art, disc IDs, open edits, artist edit, release editor. NOT RUN: account pages, search results, add release, relationship editor, user pages, real Tampermonkey.
