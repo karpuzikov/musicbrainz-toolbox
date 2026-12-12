@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.181
+// @version      1.0.182
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -129,8 +129,8 @@ function mbtbNote(current, what, url) {
 // ListenBrainz links, as tabs. The second line ("ToolBox:") holds every
 // function a script adds: ToolBox's own and other scripts' boxes. Both use
 // the site's own tab markup (div.tabs > ul.tabs > li > a), so they take its
-// look and theme. A function that works with the page puts its controls inline
-// in the page (in a table heading); never a floating window or a menu.
+// look and theme. A function that works with the tracklist is a button beside
+// its heading (mbtbTrackBar); never a floating window or a menu.
 function mbtbEl(tag, props = {}, ...children) {
     const element = document.createElement(tag);
     for (const [key, value] of Object.entries(props)) {
@@ -147,6 +147,9 @@ function mbtbEl(tag, props = {}, ...children) {
 // Icons: only MusicBrainz's own (github.com/metabrainz/musicbrainz-server/tree/master/root/static/images/icons),
 // embedded. The rule for everything MusicBrainz-related: no self-drawn icons, emoji or other sets.
 const MBTB_ICONS = {
+    information: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACm0lEQVR42qWT3U+SYRiH+1v0T+h9O2ltetBcmw3yTTvIrGGaqK10FWaDVYqJ+AUoYEMwP/KD8gtKUoQEXsnekI/Q1DcHZtDWVieQtSx/PdKGtVwnHlwnz577up/f7uc+BOBA/HOQp1/JPKkNS3PVIf54sy+RreQSWcoFPkvplR67x2b+VyDQLTMnVMF4eU8APc4oRtnNFCZ7BCLdC9DS2TgtszP7CkhXJqfFn2yeXIXNF0f3dBRy8xvcHV6GyrIKs2sDDaNh0BUTSfrKBPOXIFcTyshpXYztFltexiElRTcHghjyvMOQewM3egOQ9AfRO7sO+aMA6FJzjC4ZzkgLclSLsjKDD1buA2oHwpCQCNeMfnz5tp2iysihqpuD5IEPA88jONv0DFRhvywtyG7leJM9Co2Fx/UeP6qNPlQZOPQ519FLqOhif6P3kFhB6KZXQBcY+bTgqJzdGl94j9q+AOn0CpX3veQyCwDYIYi1bpR1zBFcuKx3w8xGQDGdW2kBLXNujXk3d7OmOpXrPKTIg3D0M5Jft1Ha7kRJmwMXCWK1AyPzRCBU/ymw8wY7D8XjJVTqvRB3unFJM4fXkU9E8B3FyhkUk9yiJhtqullobCHQp9r5PUGNTVakcmLIFUWlloVY5YKN28CPnzupCIG3H1EktxIs6HoSRsGtUSJok+0Jro5l0GJz7M6IH732NZSqHBA1T+O8YgpF9Racq5tAYd04WkZ8ZLzz5PmKGC1UpMeYghINMofzTUnpIAfTzAokBjd58lNcaLCiWuuAzhKEpI8FLahPkmJm369MFZgYKr8rfub2JDRTS3jo5glraLeGkFdrBiVoiNPCRua/y0Sf1mVSTIeUylPzlLApQQkaE6QjT5AeEdbvu0wH4hc4hsvsbED0hwAAAABJRU5ErkJggg==",
+    cd: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABGdBTUEAAK/INwWK6QAAABl0RVh0U29mdHdhcmUAQWRvYmUgSW1hZ2VSZWFkeXHJZTwAAAIsSURBVDjLjZNfa9NQGIdnP4cDv8Nkn8PL6UfwSgQZOoSBYkUvZLN1lMFArQyHrsIuWkE3ug2t1K3O0LXrZotdlzZp0qZp/qc9P8852qyyigs8F8nJ7znveZN3DMAYg14XKROUyf9wiRIKckOCCcdxNN/3+71eD6Og64hEInPDkmHBJAsbhgHTNAM6nQ7a7TYkSeKSer2OaDQaSAbhC7efJGY28gZWPrUQTyt4l2lCKLfR7XahaRpkWeYCy7LANonFYr8lqzt26PUXIxzf7pCfioeS5EI2fVQkG+GVH0hlRVqFjmazeeZIvCc0PBXf1ohu96GZBEnBQMMmcAjgeH3cWRKQyTf4URRF4ZWIongqoOFURXZpUEOt1YNm+BzDI6AeFKo6IqsF3g9d13k/VFU9FSytK9V8zUJiR0WbBh+/2cVich+trodvNQeFEwvTsa/8C7Dzs54wUSBYeN+ofq+ageDZmoBX64dQdRcbByaEqoGbTzPwPA+u63IJIxDMrR2nDkUTR6oPxSJ8ZxYuNlxsHtnYLal48DIH+om5gMGqCQSP3lam7i+XSMfp40AFsjWCrbKHdMlGpeng2uxHpHM1XgGDhf8S3Fsuhe4+3w9PL+6RvbKGguhAODaRLSq4OvsBL5JFvutAMCAQDH6kK9fnZyKJAm4tZHFj/jMexnPYzJ3w0kdxRsBu6EPyrzkYQT8Q/JFcpqWabOE8Yfpul0/vkGCcSc4xzgPY6I//AmC87eKq4rrzAAAAAElFTkSuQmCC",
+    area: "data:image/svg+xml;base64,PCFET0NUWVBFIHN2ZyBQVUJMSUMgIi0vL1czQy8vRFREIFNWRyAyMDAxMDkwNC8vRU4iICJodHRwOi8vd3d3LnczLm9yZy9UUi8yMDAxL1JFQy1TVkctMjAwMTA5MDQvRFREL3N2ZzEwLmR0ZCI+DQo8c3ZnIHZlcnNpb249IjEuMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB3aWR0aD0iMzAwcHgiIGhlaWdodD0iMzAwcHgiIHZpZXdCb3g9IjAgMCAzMDAwIDMwMDAiIHByZXNlcnZlQXNwZWN0UmF0aW89InhNaWRZTWlkIG1lZXQiPjxnIGZpbGw9IiNmZmZlZGIiIHN0cm9rZT0ibm9uZSI+DQogPHBhdGggZD0iTTE1NjUgMjk3MSBjLTMgLTYgMyAtMTUgMTQgLTIxIDEyIC02IDIyIC02IDI2IC0xIDMgNiAtMyAxNSAtMTQgMjEgLTEyIDYgLTIyIDYgLTI2IDF6Ii8+DQogPHBhdGggZD0iTTIwMDUgMjcyMSBjLTMgLTYgMyAtMTUgMTQgLTIxIDEyIC02IDIyIC02IDI2IC0xIDMgNiAtMyAxNSAtMTQgMjEgLTEyIDYgLTIyIDYgLTI2IDF6Ii8+DQogPHBhdGggZD0iTTIyNjUgMjU3MSBjLTMgLTYgMyAtMTUgMTQgLTIxIDEyIC02IDIyIC02IDI2IC0xIDMgNiAtMyAxNSAtMTQgMjEgLTEyIDYgLTIyIDYgLTI2IDF6Ii8+DQogPHBhdGggZD0iTTEzMzAgMjM2MSBjLTE3NyAtMzkgLTM0MSAtMTMxIC00NjIgLTI1OSAtODMgLTg4IC0xMjEgLTE0MyAtMTY4IC0yNDUgLTYyIC0xMzUgLTc1IC0yMDAgLTc1IC0zNzcgMCAtMTgwIDEzIC0yNDMgODAgLTM4NSA5NyAtMjA3IDI3NCAtMzcyIDQ4NyAtNDU1IDI2OSAtMTA1IDU5MCAtNjggODI4IDkzIDY2IDQ1IDE4NiAxNjMgMjM2IDIzNCAxNzggMjQ4IDIxMCA2MDYgNzkgODg5IC0xMDggMjM1IC0zMTkgNDE1IC01NzIgNDkwIC0xMjEgMzYgLTMxMCA0MiAtNDMzIDE1eiBtMjgyIC0xMTEgYzE5MiAtMjIgNDA2IC0xMzYgNDcyIC0yNTEgMTkgLTM0IDE5IC0zNCAtMjEgNyAtNTMgNTQgLTEyMCA5OSAtMTY2IDExMiAtNDQgMTIgLTUzIDMgLTMzIC0zNiA4IC0xNiAyNCAtNjIgMzUgLTEwMiAxMSAtNDAgMjUgLTc4IDMxIC04NSAzNSAtNDIgMjggLTE2NCAtOCAtMTYxIC0xMCAwIC0xNyAtNiAtMTcgLTE0IDAgLTEwIDggLTE0IDIzIC0xMyAzMSA0IDI4IC0yMCAtNSAtMzQgLTIwIC05IC00NiAtMTAgLTkyIC0zIC03MiAxMCAtODcgNSAtMTM5IC00NCAtNTEgLTQ3IC02MCAtNzMgLTU3IC0xNDggMiAtNTIgOSAtNzkgMjkgLTExMyAxNSAtMjUgMzEgLTQ1IDM2IC00NSA1IDAgMjMgLTIwIDQwIC00NSAyOSAtNDIgMzAgLTQ3IDE2IC02NyAtMTkgLTI3IC0yMSAtNjkgLTQgLTg2IDcgLTcgMjMgLTEyIDM3IC0xMiBsMjQgMCAtMjQgLTI2IGMtMTMgLTE0IC0zNCAtMzAgLTQ2IC0zNSAtMTMgLTUgLTIzIC0xNSAtMjMgLTIzIDAgLTE5IDM5IC04NiA1MSAtODYgNCAwIDIxIDE2IDM2IDM1IDI4IDM1IDUzIDQ2IDUzIDIzIC0xIC03IC0xMSAtMjYgLTI0IC00MSAtMjAgLTI1IC0yMiAtMzIgLTEyIC02MiAyMCAtNTcgMzUgLTY4IDg2IC02MSBsNDUgNiAtNTMgLTM0IGMtOTAgLTU4IC0yMjUgLTk2IC0zNjAgLTEwMiAtMTA5IC01IC0xMTUgLTUgLTg5IDEwIDIwIDExIDQ0IDE0IDkwIDEwIDUxIC00IDY4IC0yIDk1IDE1IDI3IDE4IDMxIDI0IDIyIDQwIC01IDExIC0xMCAyOCAtMTAgMzcgMCAxMCAtNyAyNiAtMTcgMzYgLTE1IDE3IC0xNSAxOCAxMyAxOCAzNyAwIDU4IDE4IDQzIDM3IC03IDcgLTIxIDEzIC0zNCAxMyAtMjMgMCAtNjAgLTMyIC00OCAtNDMgMyAtNCAwIC03IC04IC03IC0yMyAxIC0xMDIgNDAgLTEyNyA2MyAtMTcgMTYgLTI3IDE5IC0zOSAxMSAtMzUgLTIyIC0zOSAtNDIgLTE2IC04MyAyMSAtMzcgMjEgLTM5IDQgLTU1IC0zNSAtMzIgLTY1IC0xNCAtNTEgMzIgOCAzMSA3IDM0IC0zMCA1NyBsLTM5IDI1IDEgNzMgYzIgODUgLTQgOTkgLTQwIDk2IC0xNSAtMiAtNDYgNyAtNzAgMjAgLTI0IDEyIC01MSAxOSAtNjEgMTYgLTExIC0zIC0yNSAzIC0zNiAxNSAtMTAgMTEgLTI0IDIwIC0zMiAyMCAtNyAwIC00MyAyOSAtODAgNjUgLTU5IDU4IC02NyA2OSAtNjcgMTA0IC0xIDQ4IC04IDU2IC0zNSA0MSAtMTQgLTcgLTIxIC0yMSAtMjEgLTM4IDAgLTIzIC00IC0yNyAtMjUgLTI3IC0zNSAyIC01NiAyNiAtNjUgNzQgLTQgMjMgLTYgNDEgLTMgNDEgMiAwIDIyIC0xMiA0NCAtMjYgNDIgLTI2IDQyIC0yNiA4MyAtOCAyMiAxMCA0OCAyNCA1NyAzMSA5IDggMzQgMTkgNTUgMjQgNTUgMTUgNzQgMzUgNzQgNzkgMCAyMSA3IDQzIDE1IDUwIDggNiAxMyAyMSAxMiAzMiAtMSAxNSA2IDI0IDI4IDMxIDE3IDUgNTAgMjkgNzUgNTMgMzIgMzEgNjMgNDkgMTA4IDYzIDEwMiAzMSAxMTkgNTcgODIgMTE5IC0xMyAyMSAtMjAgNTAgLTIwIDgyIDAgNDIgLTQgNTIgLTI1IDY2IC0xNiAxMSAtMjQgMjQgLTIzIDM4IDIgMTEgLTEgNDMgLTUgNzAgLTggNDUgLTYgNTAgMTkgNzcgMTggMTkgMzQgMjcgNDUgMjQgMTIgLTQgMjIgMSAyOSAxNSAxMyAyNCA1NCAyNiAxOTIgMTB6IG0tMzk2IC05MSBjLTM2IC0zMyAtODggLTkxIC0xMTUgLTEyNyAtMjcgLTM3IC02MyAtNzUgLTc5IC04NCAtMTYgLTEwIC01NiAtNTAgLTg4IC04OSAtNTcgLTcwIC01OSAtNzMgLTYyIC0xNDIgLTQgLTYxIC04IC03NCAtMjkgLTkwIC0xMyAtMTAgLTQwIC00NCAtNjEgLTc1IC0zMiAtNTAgLTM3IC01NCAtNDAgLTMzIC0yIDEzIDEgNTMgOCA4OSAzNSAyMDAgMTQ5IDM4NiAzMDQgNDk3IDU2IDQwIDE5OSAxMTUgMjE5IDExNSA0IDAgLTIyIC0yNyAtNTcgLTYxeiBtMTAyMCAtMzg2IGM4IC0xOCAxMiAtMzMgOSAtMzMgLTcgMCAtNDEgNzAgLTQ5IDEwMCAtNiAyMyAtNSAyMiAxMCAtNCA5IC0xNiAyMyAtNDUgMzAgLTYzeiBtLTEzMzkgLTIxMyBjMjcgLTIxIDYyIC0yNiA3OSAtMTEgNSA0IDIzIDExIDQwIDE0IGwzMSA2IC03IC00MCBjLTQgLTIyIC0xMCAtNDIgLTEzIC00NSAtMiAtMyAtMzggLTUgLTc4IC02IC02NSAtMSAtNzcgLTQgLTEwMSAtMjYgbC0yOCAtMjYgMCAyNiBjMCAxNCA3IDMxIDE1IDM4IDggNyAxNSAyNyAxNSA0NSAwIDQ5IDEwIDU1IDQ3IDI1eiBtMTI3MyAtMzAwIGMwIC0xOSAtMjkgLTMxIC00OSAtMjEgLTE3IDkgLTI2IDYgLTUzIC0xOCBsLTM0IC0yOSAtMTYgMjkgYy0xNSAyNSAtMTUgMzAgLTIgMzcgMTggMTAgMTU0IDEyIDE1NCAyeiBtLTIwMiAtNzMgYzcgLTUgMTAgLTEyIDcgLTE1IC0yIC0zIC0xMSAxIC0xOSA3IC0xNyAxNSAtMzYgNyAtMzYgLTE1IDAgLTMyIC0zOSAtMTEgLTUzIDI4IC01IDE2IC0xIDE3IDQxIDExIDI2IC0zIDUzIC0xMCA2MCAtMTZ6IG0tODA4IC0yNDkgYzM0IC0yNSAzOCAtMzggMTEgLTM4IC0yMyAwIC03MyAzOSAtNjYgNTEgOSAxNCAyMyAxMSA1NSAtMTN6IG0xODYgLTE5MSBjNCAtNCAxNSAtNyAyNCAtNyA5IDAgMjUgLTcgMzYgLTE2IDE4IC0xNCAxNiAtMTUgLTI5IC05IC0yNiAzIC03MSAxNCAtMTAwIDI0IGwtNTIgMTggNTcgLTEgYzMxIC0xIDYwIC00IDY0IC05eiIvPg0KIDxwYXRoIGQ9Ik0xNzYyIDc5MiBjLTI1IC0yMCAtMjAgLTMyIDEzIC0zMiAzMCAwIDQ4IDIwIDM0IDM3IC0xNSAxNyAtMTkgMTYgLTQ3IC01eiIvPg0KIDxwYXRoIGQ9Ik0yNzg2IDIyNzIgYy0zIC02IDEgLTE1IDggLTIxIDggLTcgMTcgLTggMjAgLTMgMyA2IC0xIDE1IC04IDIxIC04IDcgLTE3IDggLTIwIDN6Ii8+DQogPHBhdGggZD0iTTQyNSA2MTEgYy0zIC02IDMgLTE1IDE0IC0yMSAxMiAtNiAyMiAtNiAyNiAtMSAzIDYgLTMgMTUgLTE0IDIxIC0xMiA2IC0yMiA2IC0yNiAxeiIvPg0KIDxwYXRoIGQ9Ik0xMTI1IDIxMSBjLTMgLTYgMyAtMTUgMTQgLTIxIDEyIC02IDIyIC02IDI2IC0xIDMgNiAtMyAxNSAtMTQgMjEgLTEyIDYgLTIyIDYgLTI2IDF6Ii8+DQogPHBhdGggZD0iTTExOTUgMTcxIGMtMyAtNiAzIC0xNSAxNCAtMjEgMTIgLTYgMjIgLTYgMjYgLTEgMyA2IC0zIDE1IC0xNCAyMSAtMTIgNiAtMjIgNiAtMjYgMXoiLz4NCiA8cGF0aCBkPSJNMTMxNSAxMDEgYy0zIC02IDMgLTE1IDE0IC0yMSAxMiAtNiAyMiAtNiAyNiAtMSAzIDYgLTMgMTUgLTE0IDIxIC0xMiA2IC0yMiA2IC0yNiAxeiIvPg0KIDxwYXRoIGQ9Ik0xMzg1IDYwIGMtMyAtNSA4IC0xNiAyNCAtMjUgMTggLTkgMzIgLTExIDM2IC01IDMgNSAtOCAxNiAtMjQgMjUgLTE4IDkgLTMyIDExIC0zNiA1eiIvPg0KIDxwYXRoIGQ9Ik0xNDU1IDIxIGMtMyAtNSA0IC0xMyAxNiAtMTYgMjggLTkgMzMgLTIgOSAxMyAtMTEgNiAtMjEgOCAtMjUgM3oiLz4NCiA8L2c+DQoNCjxnIGZpbGw9IiNiYTQ3OGYiIHN0cm9rZT0ibm9uZSI+DQogPHBhdGggZD0iTTE0MTAgMjk1OSBjLTQxIC0yMiAtODcgLTQ4IC0xMDIgLTU3IC0yMiAtMTQgLTg4IC01MiAtMjgwIC0xNjIgLTU2IC0zMiAtMjAwIC0xMTYgLTIzMiAtMTM1IC0xOCAtMTEgLTc1IC00NCAtMTI3IC03MyAtNTIgLTMwIC0xMzAgLTc2IC0xNzQgLTEwMyAtNDQgLTI3IC05OCAtNTggLTEyMCAtNzAgLTc3IC00MSAtMTA2IC01NyAtMTQ1IC04MyBsLTM5IC0yNiAxIC03NTUgMSAtNzU2IDU2IC0zMyBjMzEgLTE5IDc2IC00NCAxMDEgLTU4IDI1IC0xMyA2NCAtMzYgODggLTUxIDI0IC0xNSA1MyAtMzIgNjUgLTM4IDEyIC01IDQwIC0yMCA2MiAtMzQgMjIgLTEzIDQ3IC0yNyA1NSAtMzEgOCAtNCAyMyAtMTQgMzMgLTIyIDkgLTggMTcgLTEyIDE3IC03IDAgNCAxNSAtMyAzMyAtMTcgMTcgLTEzIDQzIC0yOSA1NyAtMzYgMTQgLTYgMzIgLTE2IDQwIC0yMSAxNCAtOSAzMjEgLTE4NCA0MDAgLTIyOCAxOSAtMTEgNjQgLTM4IDEwMCAtNjAgMzYgLTIyIDY4IC00MCA3MyAtNDEgNCAtMSAzNCAtMTUgNjcgLTMyIDMzIC0xNiA2NiAtMzAgNzMgLTMwIDE5IDAgNzIgMjQgMTIyIDU1IDIyIDEzIDU2IDMzIDc1IDQzIDE5IDExIDYyIDM1IDk1IDU0IDMzIDE5IDcxIDQxIDg1IDQ5IDE0IDggMzIgMTkgNDAgMjUgOCA2IDQ3IDI4IDg1IDQ5IDM5IDIwIDc3IDQzIDg1IDUwIDggNiA1MCAzMiA5MyA1NiA0MyAyNCA5OCA1NSAxMjIgNjkgMjQgMTQgNzQgNDIgMTEyIDY0IDM3IDIxIDg0IDQ5IDEwMyA2MSAxOSAxMyA1OCAzNSA4NSA1MCAyOCAxNSA1NSAzMiA2MiAzNyA3IDUgNDEgMjQgNzUgNDIgbDYzIDMyIDEgNzQ0IGMwIDQxMCAtMyA3NTQgLTcgNzY2IC01IDE0IC05NCA3MiAtMjU4IDE2NyAtMTM5IDgxIC0yNTMgMTQ3IC0yNTUgMTQ3IC0zIDAgLTQxIDIzIC04NiA1MCAtNDUgMjggLTkxIDU1IC0xMDMgNjEgLTEyIDUgLTQwIDIwIC02MiAzNCAtMjIgMTMgLTUzIDMxIC03MCA0MCAtNTkgMzEgLTEzMiA3MiAtMjgwIDE1OCAtODIgNDcgLTE2MyA4OSAtMTgwIDkyIC0yMyA0IC00OSAtNSAtMTA1IC0zNnogbTM3MCAtNjMzIGMzOTkgLTEzMCA2MzYgLTQ3MyA2MTcgLTg5MSAtOSAtMTg0IC01NSAtMzIxIC0xNTggLTQ3MCAtMTc3IC0yNTcgLTQ5MyAtMzk4IC04MTQgLTM2NCAtMzc5IDQwIC02ODAgMzA0IC03NzIgNjc2IC0yMyA5MyAtMjMgMzEzIDAgNDA2IDgxIDMyOSAzMTggNTY4IDY1MCA2NTggNjAgMTYgOTggMTggMjMyIDE2IDE0MiAtMyAxNjkgLTcgMjQ1IC0zMXoiLz4NCiA8cGF0aCBkPSJNMTQwNCAyMjU1IGMtNCAtOCAtMTEgLTE1IC0xNyAtMTUgLTYgMCAtMjcgLTE2IC00NyAtMzUgbC0zNiAtMzUgMTEgLTczIGM3IC01MiAxNiAtNzggMzMgLTk1IDE2IC0xNiAyMiAtMzQgMjIgLTY5IDAgLTI3IDcgLTU3IDE1IC02NyAzNiAtNDggMTEgLTg0IC03NCAtMTA2IC0yNyAtNyAtNjQgLTI5IC05NiAtNTcgLTI5IC0yNSAtNjcgLTUxIC04NiAtNTcgLTI3IC05IC0zNCAtMTYgLTM0IC0zNiAwIC0xNCAtNSAtMjkgLTExIC0zNSAtNyAtNSAtMTQgLTMwIC0xNyAtNTQgLTUgLTQ0IC0xOSAtNjEgLTQ3IC02MCAtOSAwIC02IDQgNyA5IDE0IDYgMjMgMjEgMjggNDkgNCAyMiA0IDQ1IDAgNTEgLTEwIDE1IC01MCAxMiAtODQgLTcgLTI5IC0xNyAtMzEgLTE3IC02MCA1IC0xNyAxMiAtMzcgMjIgLTQ1IDIyIC0yMCAwIC0zNiAtMzEgLTM2IC02OCAwIC0xNyAtNiAtMzIgLTE1IC0zNiAtMTkgLTcgLTE5IC00MCAwIC01NiAxMyAtMTEgMjAgLTkgNDMgMTMgMjUgMjQgMzEgMjUgODcgMTcgMzMgLTQgNTIgLTggNDIgLTkgLTkgMCAtMjUgLTkgLTM1IC0xOCAtMTAgLTEwIC0yMyAtMTkgLTI4IC0yMCAtNSAtMSAtMjMgLTggLTQxIC0xNSAtMjYgLTEwIC0zNyAtOSAtNjAgMyAtMTUgNyAtMzMgMjAgLTM5IDI4IC0yMCAyNSAtMzcgMiAtMzEgLTQyIDggLTU1IDM2IC05MiA3NSAtOTQgMzMgLTEgNDggMTAgNTMgNDEgNyAzNiAyNSAyOCAyMSAtOSAtNCAtMzMgMSAtNDAgNjUgLTEwMCA4OSAtODMgMTM3IC0xMTUgMTcxIC0xMTUgMTUgMCA0MiAtOSA2MCAtMjAgMTggLTExIDQ1IC0yMCA2MSAtMjAgMjUgMCAyOSAtNSAzNCAtMzIgMiAtMTggMCAtMzkgLTUgLTQ2IC02IC02IC04IC0yNSAtNSAtNDIgNSAtMjIgMyAtMjggLTcgLTI0IC0xNiA2IC0zMCAtMTEgLTIxIC0yNiA1IC04IDExIC04IDIwIDAgOSA4IDIyIDUgNDggLTEwIDMyIC0xOSAzNSAtMjQgMzAgLTU1IC00IC0yOCAtMSAtMzYgMjIgLTUxIDI2IC0xNyAyNyAtMTcgNTMgOSAyNiAyNiAyNiAyNyA5IDU2IC05IDE2IC0xNyA0MSAtMTcgNTUgMCAzNCAyNSAzNCA3MCAxIDE4IC0xMyA1NiAtMzIgODQgLTQxIDI4IC05IDUzIC0xOCA1NSAtMjAgMiAtMiA3IC0yMSAxMSAtNDMgNiAtMzUgNCAtNDEgLTE2IC01MiAtMTUgLTcgLTQ1IC0xMCAtODMgLTYgLTQzIDQgLTY1IDEgLTgxIC0xMCAtMTkgLTEzIC0yNCAtMTMgLTQ4IDQgLTE1IDEwIC0zMSAxOCAtMzcgMTggLTUgMCAtMTcgNSAtMjUgMTAgLTggNSAtMzMgOCAtNTYgNiAtMjcgLTEgLTY1IDcgLTEwMyAyMiAtNjIgMjUgLTg1IDIyIC01MyAtNiAyNSAtMjIgMTMyIC02NSAyMDQgLTgyIDkzIC0yMiAyNjcgLTE5IDM2MyA1IDkwIDIzIDIxMiA4MCAyNDUgMTE1IDI3IDI5IDE2IDM2IC00MCAyNCAtNDggLTExIC01MSAtOSAtNjkgNDQgLTEyIDM1IC0xMSAzOSAxNCA2OCAyNSAzMCAyNSAzMiA5IDUxIC0xNyAxOCAtMTkgMTggLTU1IC0xOCBsLTM4IC0zNyAtMjAgMjQgYy0yNiAzMCAtMjYgMzggLTIgNDcgMTEgNCAzMSAyNCA0NSA0NSAyOCA0MCAyOSAzOCAtMjEgNTMgLTE5IDUgLTE2IDY0IDQgODYgMTUgMTcgMTMgMjEgLTM1IDc3IC02OSA3OSAtOTYgMTI2IC04OCAxNTUgMyAxMyAxIDM4IC01IDU1IC05IDI3IC03IDM3IDE1IDc1IDE0IDI0IDQyIDU0IDYyIDY3IDM0IDIwIDQyIDIyIDEwNiAxMyA0MCAtNiA3MiAtNiA3NyAtMSA1IDUgMjAgMTUgMzMgMjEgMTIgNyAyMSAxOSAxOSAyNyAtNSAxOCAtNSAzMyA0IDk1IDYgNDMgNCA1NyAtMTkgMTAwIC0xNCAyNyAtMjYgNTggLTI2IDY5IDAgMTEgLTEyIDQ3IC0yNSA4MCAtMTQgMzMgLTI1IDYyIC0yNSA2NCAwIDIgMTIgMCAyOCAtNCAzOSAtOSA5OCAtNTAgMTY0IC0xMTIgMzEgLTMwIDU4IC01MSA2MSAtNDYgMiA0IC0xMSAzMiAtMzAgNjAgLTYzIDk4IC0yMzAgMjAzIC0zODggMjQzIC0xMDAgMjYgLTI5MiAyOSAtMzAxIDV6IG0yNjAgLTEzNTEgYzIyIC05IDEwIC0yNCAtMjAgLTI0IC0yNSAwIC0zMyAxNSAtMTEgMjMgNiAzIDEzIDYgMTQgNiAxIDEgOCAtMiAxNyAtNXogbTEzNiAtMTI0IGMwIC01IC0xMCAtMTAgLTIyIC0xMCAtMTkgMCAtMjAgMiAtOCAxMCAxOSAxMyAzMCAxMyAzMCAweiIvPg0KIDxwYXRoIGQ9Ik0xMjI3IDIyMTYgYy0xMTcgLTUxIC0xNjMgLTgyIC0yNTQgLTE2OSAtMTM1IC0xMzAgLTIwNyAtMjY1IC0yMzkgLTQ0NyAtMTUgLTkxIC0xNCAtMTEwIDExIC0xMTAgMTIgMCA3NSA4NCA3NSAxMDEgMCA0IDE2IDE3IDM2IDI4IGwzNyAyMiAtNiA1NiBjLTggODAgOCAxMTEgMTE2IDIxNyA1MSA1MCAxMTcgMTIxIDE0NiAxNTggMjggMzcgNzQgODMgMTAwIDEwMiA5OSA3MyA4OSA5MCAtMjIgNDJ6Ii8+DQogPHBhdGggZD0iTTIxODcgMTg3MyBjLTEzIC0xMiAtNyAtNDQgMTcgLTkxIDU1IC0xMDggODQgLTg2IDMyIDIzIC0zNiA3NyAtMzggODAgLTQ5IDY4eiIvPg0KIDxwYXRoIGQ9Ik0yMDIzIDEyNzUgYy0zOCAtMTYgLTM3IC0xMiAtMTggLTU5IDE4IC00MyAzMyAtNDUgNjUgLTEwIDE4IDE4IDMxIDIzIDQ4IDE5IDE1IC00IDM0IDEgNDkgMTAgMjAgMTQgMjIgMTkgMTIgMzIgLTEwIDExIC0yNSAxNCAtNjAgMTAgLTI1IC0zIC01MCAtMiAtNTUgMyAtNSA1IC0yMyAzIC00MSAtNXoiLz4NCiA8cGF0aCBkPSJNMTg0NiAxMjIzIGMtOSAtMTAgOSAtNTQgMzEgLTc1IGwyNSAtMjMgMTcgMjIgYzE0IDE2IDIxIDE5IDMwIDEwIDggLTggMTUgLTcgMjggNiAxNiAxNSAxNiAxOCAyIDMzIC0xNCAxNCAtMTIzIDM2IC0xMzMgMjd6Ii8+DQogPHBhdGggZD0iTTIwOTUgMTE0MCBjLTEwIC0xNiA0IC0zMCAyOSAtMzAgMjkgMCAzOSAxMCAyNSAyNyAtMTMgMTUgLTQ1IDE3IC01NCAzeiIvPg0KIDxwYXRoIGQ9Ik0xMTg2IDEwNzEgYy0zIC00IDMgLTE2IDEzIC0yNSAyMiAtMjAgNDAgLTQgMjEgMTkgLTE0IDE3IC0yNiAxOSAtMzQgNnoiLz4NCiA8cGF0aCBkPSJNMTkyNCA5NzkgYy0zIC02IDAgLTE3IDggLTI1IDEzIC0xMyAxNiAtMTMgMjcgMCA3IDggMTAgMjAgNiAyNiAtOCAxMyAtMzIgMTMgLTQxIC0xeiIvPg0KIDxwYXRoIGQ9Ik0xMDk5IDk2NCBjLTE3IC0yMSAtMyAtNDQgNDEgLTY2IDI1IC0xMyAzOCAtMTUgNTMgLTYgMjAgMTAgMTkgMTMgLTIxIDQ5IC00NiA0MyAtNTQgNDYgLTczIDIzeiIvPg0KIDwvZz4NCg0KPC9zdmc+DQo=",
     add: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACaklEQVR4AaWT3UtTcRjH+1vmTYGQlJiFgppSgoVyymZTVHwxXc7ZFJ3tnLl06jZfyHROfKmoDd1Gh3SbzpeRipk4tXSRehxKtFEEQW3s9ts5F/1kqN34wOfmwOdzeA7nOQfgTBx7YJiti+lw19KtLhnXPFkVUr2tCDW8KeEUtiJaNpYfc3KAyAqqfbo2+HqjD2vBJfh+bmLjxyqm/SzU7mpUmsXBspd3qOMBIsvDs/ssDv/sY/6bC2ZuCC92jWAPzFj+/g76RSUKR7PDkqEsKiqgn1GIeDkwtWfF/u8djOz04tl6B7q9rTD6DOj36dG91YKpQxa0W4pc081ATl+6iAR4mRlY0eLLry3+jf3o29ZD90GNf6NdV0K1JAWzUgPngR33RjOQ9TSFIYEWZzXn8tvBHljQuaZB26oKynkZCVTZJWiYK4JiJh+DnwzoXW7Gje4kjgSYicqI56sLA58NvNyE00Y+nQdmoRJW3wjSDIkREmhiyyKT/nHoN2lovPX/DdCeCth8w0juiD8K1NuLOZNXD+O2Dk3vpZAvlKDMdjdKFHjklmDAq0WX5zGuauOOVpCPFzAPbBQcfiuUC6Wo9RQKO0cFZE4x6qby4diz4HpPIuKfxDIkILXkicpf5QZodxUmuDHywQSxxikgyBJM7prx0HpfkANx6gsiEhAofp5DFQzfCjc6SuHkIyZvO+i5cqhmSmFaa4ODl6VWMeI1sWFejvqRCOLBTIoyZgSzB1PRs0jD8tEIy6YROk8j0roSBDlI5NOO6XZvakxmTzKd3nmNS9ElhJLaL4WutF7kLmti6Tj1+ROP6Uz8BUFGyx9JZXJBAAAAAElFTkSuQmCC",
     copy: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAQAAAC1+jfqAAAABGdBTUEAAK/INwWK6QAAABl0RVh0U29mdHdhcmUAQWRvYmUgSW1hZ2VSZWFkeXHJZTwAAADHSURBVCjPdZFNbsIwFAa/5B5FuQPCOQ9HQuqCq3SHUAtrrgFCSKQk8Y80XTjYJqiajRfj55GftNBKJtGoRiXSytlAZORzM1ckExjouHEm0LPdqHkTRnruXAgEPGpVq1JVCJ6RB3dOfHFEa7W5RzLx3kjPDse8ZxKisue9JwkByzevPQGZQnD8kHuunEvB43EcyD0dt/kEzzGdLD2/k9Ckb261zs9ZhiggVRO12jzN4Z5C+tQq90T+ETK20/J1tU2xeCOjpT7+APfbTaDnTb/mAAAAAElFTkSuQmCC",
     tick: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAABPElEQVQ4y2P4//8/AyWYge4G3Dtc9v/Jucb/ZBkA0ny4z+L/3k7j/w+hhhCv+VDp/wM95v//P5ny//by4P+b61WJNwCkeX+X8f//v3b9f7Q24v+WRo3/vTEMxBlw72Ap2Mkgmx+uCQPb3A3VjGLAuWnO/y/OcvmPrPnuwZL/ezqM//88mP7/wcrQ/5vqVf53RTP8x4iFc9Od/99ZEfj/4Qag82oUwQruHan4v7tdH6z57vLA/xtrVf53RqFqhhuwr1n7/7npDv+/7En+fwcYQAeA/j0CDO07S/3/313i/38D0NCOSEzNKF7YXCkH1gTy6/2VIf/vLPIF4/WViv/bw7FrxgjEZQVc/3e26ECiaqHv/9UVcv/bwnBrxhoL09MYgE5W+b+6TOJ/Syh+zTijsRsYWC1hhDUPTGZCxwDK3OJNc1rrHgAAAABJRU5ErkJggg==",
@@ -215,6 +218,8 @@ const mbtbUi = (() => {
             ul.tabs .mbtb-panel[hidden] { display: none; }
             ul.tabs .mbtb-panel.mbtb-right { left: auto; right: 0; }
             /* A function working with the page: its controls inline in the page. */
+            .mbtb-trackbar { margin-left: 1em; font-size: 11px; font-weight: normal; vertical-align: middle; color: initial; }
+            .mbtb-trackbar > button.styled-button.mbtb-mini.mbtb-on { background: #eb743b; border-color: #eb743b; color: #fff; }
             .mbtb-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: .75em;
                 font-size: 11px; font-weight: normal; text-align: left; vertical-align: middle; white-space: normal; cursor: auto; }
             .mbtb-inline[hidden] { display: none; }
@@ -223,7 +228,7 @@ const mbtbUi = (() => {
                 margin: 0; padding: 0 3px; font: inherit; vertical-align: middle; }
             .mbtb-inline textarea { resize: vertical; }
             .mbtb-inline select { max-width: 10em; margin: 0; font: inherit; }
-            button.styled-button.mbtb-mini { display: inline-flex; align-items: center; gap: 3px; float: none; margin: 0 0 0 4px;
+            button.styled-button.mbtb-mini, a.styled-button.mbtb-mini { display: inline-flex; align-items: center; gap: 3px; float: none; margin: 0 0 0 4px;
                 padding: 0 5px; height: 20px; box-sizing: border-box; font-size: 11px; font-weight: normal; line-height: 1;
                 white-space: nowrap; vertical-align: middle; cursor: pointer; }
             button.styled-button.mbtb-mini:disabled { opacity: .45; cursor: default; }
@@ -284,9 +289,8 @@ const mbtbUi = (() => {
         return list;
     }
     // One script function: a tab, with an inline status and an optional
-    // dropdown panel. Lower `order` comes first. A `sticky` panel works with the
-    // page: it opens inline in `inline()` (else after its tab) and stays open.
-    function tool({ label, title = '', order = 50, onClick = null, panel = false, sticky = false, keep = false, onOpen = null, onClose = null, detached = false, inline = null }) {
+    // dropdown panel. Lower `order` comes first; a `keep` panel stays open.
+    function tool({ label, title = '', order = 50, onClick = null, panel = false, keep = false, onOpen = null, onClose = null, detached = false }) {
         // detached: no tab on the ToolBox line; only its window, opened by the caller's own button.
         const ul = detached ? (() => {
             addStyle();
@@ -296,11 +300,9 @@ const mbtbUi = (() => {
         })() : line();
         const link = mbtbEl('a', { href: '#', title }, label);
         const status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
-        const item = mbtbEl('li', { dataset: sticky || keep ? { order, sticky: '1' } : { order } }, link, status);
-        const box = panel ? mbtbEl('div', { className: sticky ? 'mbtb-inline' : 'mbtb-panel', hidden: true }) : null;
+        const item = mbtbEl('li', { dataset: keep ? { order, sticky: '1' } : { order } }, link, status);
+        const box = panel ? mbtbEl('div', { className: 'mbtb-panel', hidden: true }) : null;
         hooks.set(item, { onOpen, onClose, box });
-        // Inside a sortable heading a click must not sort the table.
-        if (sticky) box?.addEventListener('click', event => event.stopPropagation());
         if (box) item.append(box);
         const api = {
             item, link, status, panel: box,
@@ -314,9 +316,7 @@ const mbtbUi = (() => {
                 ul.querySelectorAll(':scope > li.sel').forEach(other => other !== item && close(other));
                 item.classList.add('sel');
                 box.hidden = false;
-                if (sticky) (inline?.() || item).append(box);
                 onOpen?.();
-                if (sticky) return;
                 // Keep it on screen: open to the left when it would overflow.
                 box.classList.remove('mbtb-right');
                 if (box.getBoundingClientRect().right > document.documentElement.clientWidth) box.classList.add('mbtb-right');
@@ -1231,12 +1231,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const container = editor.closest('.external-links-editor-container') || editor;
             const legend = container.closest('fieldset')?.querySelector(':scope > legend');
 
-            const button = document.createElement('button');
-            button.type = 'button';
+            const button = mbtbIconButton('delete', 'Remove all', 'Remove all external links',
+                () => removeAllExternalLinks(button), 'negative');
             button.id = BUTTON_ID;
-            button.className = 'styled-button negative';
-            button.textContent = 'Remove all external links';
-            button.addEventListener('click', () => removeAllExternalLinks(button));
     
             button.style.cssText = 'margin-left:.5em;font-weight:normal';
             if (legend) legend.appendChild(button);
@@ -1342,35 +1339,33 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
             appendScriptLinkToEditNote();
     
-            const originalText = button.textContent;
-            button.textContent = `Filled ${dates.length - 1}`;
+            const originalText = button.querySelector('.mbtb-word').textContent;
+            mbtbWord(button, `Filled ${dates.length - 1}`);
             window.setTimeout(() => {
-                if (button.isConnected) button.textContent = originalText;
+                if (button.isConnected) mbtbWord(button, originalText);
             }, 1000);
         }
     
         function syncButton() {
             const fieldset = getReleaseEventFieldset();
-            const dates = getDateRows(fieldset);
-            if (!dates.length) return;
-    
-            const legend = fieldset.querySelector(':scope > legend');
-    
+            const add = fieldset?.querySelector('button[data-click="addReleaseEvent"]');
+            if (!add) return;
+
+            const text = date => [date.year.value, date.month.value, date.day.value].join('-');
+            const dates = getDateRows(fieldset).map(text);
+            const useful = dates.length > 1 && dates[0] !== '--' && dates.some(date => date !== dates[0]);
             let button = document.getElementById(BUTTON_ID);
-    
+            if (!useful) { button?.remove(); return; }
             if (!button) {
-                button = document.createElement('button');
+                button = mbtbIconButton('copy', 'Fill dates', 'Give every release event the first one\'s date',
+                    () => fillDates(button));
                 button.id = BUTTON_ID;
-                button.type = 'button';
-                button.className = 'styled-button';
-                button.textContent = 'Fill Dates';
-                button.style.cssText = 'margin-left:.5em;font-weight:normal';
-                button.addEventListener('click', () => fillDates(button));
             }
-    
-            if (button.parentElement !== legend) legend.appendChild(button);
+            if (button.parentElement !== add.parentElement) add.after(button);
         }
-    
+
+        document.addEventListener('input', () => setTimeout(syncButton), true);
+        document.addEventListener('change', () => setTimeout(syncButton), true);
         syncButton();
     
         new MutationObserver(syncButton).observe(document.body, {
@@ -1477,8 +1472,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const date = readDate(existingRows[0]);
     
             button.disabled = true;
-            const oldText = button.textContent;
-            button.textContent = 'Working...';
+            const oldText = button.querySelector('.mbtb-word').textContent;
+            mbtbWord(button, 'Working...');
     
             try {
                 await removeAllEvents(fieldset);
@@ -1510,14 +1505,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
                 appendScriptLinkToEditNote();
     
-                button.textContent = 'Done';
+                mbtbWord(button, 'Done');
                 await wait(900);
             } catch (error) {
                 console.error('[Release Events to Worldwide]', error);
                 alert(error.message || String(error));
             } finally {
                 button.disabled = false;
-                button.textContent = oldText;
+                mbtbWord(button, oldText);
             }
         }
     
@@ -1530,14 +1525,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const addReleaseEvent = fieldset.querySelector('button[data-click="addReleaseEvent"]');
             if (!addReleaseEvent) return;
     
-            const button = document.createElement('button');
-            button.type = 'button';
+            const button = mbtbIconButton('area', 'Worldwide', 'Replace all release events with one [Worldwide] event',
+                () => replaceEvents(button));
             button.id = BUTTON_ID;
-            button.className = 'styled-button';
-            button.textContent = 'Worldwide';
-            button.title = 'Replace all release events with one [Worldwide] event';
-            button.style.marginLeft = '0.5em';
-            button.addEventListener('click', () => replaceEvents(button));
     
             addReleaseEvent.insertAdjacentElement('afterend', button);
         }
@@ -3125,7 +3115,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         function replaceButton(title, onClick) {
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = 'styled-button mb-tvr-replace';
+            button.className = 'styled-button mbtb-mini mb-tvr-replace';
             button.textContent = '<';
             button.title = title;
             button.addEventListener('click', onClick);
@@ -7333,7 +7323,15 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 box-shadow: inset 4px 0 0 #a85b00 !important;
             }
     
-            #mb-safe-recording-matcher { margin-left: .5em; font-weight: normal; white-space: nowrap; }
+            /* On the "Tracklist" heading line, so it widens no column. */
+            .mbtb-match-host { position: relative; height: 0; }
+            #mb-safe-recording-matcher { position: absolute; top: -1.6em; left: 9em; font-weight: normal; white-space: nowrap;
+                background: Canvas; padding: 0 3px; }
+            /* Columns as wide as their text: no gaps around the lengths. */
+            #track-recording-assignation { width: auto !important; }
+            #track-recording-assignation td.length { width: 1%; white-space: nowrap; padding: 0 1.5em 0 .5em; }
+            #track-recording-assignation td.buttons { white-space: nowrap; }
+            #track-recording-assignation td.mbtb-isrc-cell { vertical-align: middle; }
             #mb-safe-recording-matcher .mb-safe-status { display: inline-block; max-width: 18em; overflow: hidden;
                 text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; margin-left: .5em; font-size: 11px; }
             #mb-safe-recording-matcher .mb-safe-token { width: 9em; margin-left: 4px; font-size: 11px; }
@@ -8223,7 +8221,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             if (!cell) return;
             cell.querySelector('.mbtb-match')?.remove();
             const review = label === 'Review';
-            cell.append(mbtbEl('span', { className: 'mbtb-match', title: `${label}: ${detail}` },
+            cell.prepend(mbtbEl('span', { className: 'mbtb-match', title: `${label}: ${detail}` },
                 mbtbIconImg(review ? 'warning' : 'tick', 12, label), review ? 'review' : ''));
         }
         const clearResults = () => document.querySelectorAll('#recordings .mbtb-match').forEach(mark => mark.remove());
@@ -8582,8 +8580,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
         function addControls() {
             if (document.getElementById('mb-safe-recording-matcher')) return true;
-            const heading = () => document.getElementById('track-recording-assignation')?.tHead?.rows[0]?.cells[2];
-            if (!document.querySelector('#recordings .changes') || !heading()) return false;
+            const table = () => document.getElementById('track-recording-assignation');
+            if (!document.querySelector('#recordings .changes') || !table()) return false;
             const run = action => () => action(panel);
             const panel = mbtbEl('span', { id: 'mb-safe-recording-matcher' },
                 mbtbIconButton('search', 'Match', 'Match unlinked recordings (artist circles + title + max 7 s)',
@@ -8599,10 +8597,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             panel.querySelector('.mb-safe-stop').hidden = true;
             const status = panel.querySelector('.mb-safe-status');
             new MutationObserver(() => { status.title = status.textContent; }).observe(status, { childList: true });
-            heading().append(panel);
-            // The editor redraws a disc's table, so put the controls back if it does.
+            const host = mbtbEl('div', { className: 'mbtb-match-host' }, panel);
+            table().before(host);
+            // The editor redraws the table, so put the controls back if it does.
             new MutationObserver(() => {
-                if (!panel.isConnected) heading()?.append(panel);
+                if (!host.isConnected) table()?.before(host);
             }).observe(document.getElementById('recordings'), { childList: true, subtree: true });
             updateDuplicateHighlights();
             migrateLocalIsrcChoices();
@@ -10655,9 +10654,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     'td.' + CELL_CLASS + ' .mbtb-rel-mb img { width: 16px; height: 16px; display: block; border: 0; }',
                     '.' + SHOW_HIDE_TOGGLE_CLASS + ' {',
                     'appearance: none; -webkit-appearance: none; background: none; border: 0;',
-                    'padding: 0 2px; margin: 0; color: LinkText; font: inherit; font-weight: normal; cursor: pointer;',
+                    'padding: 0 2px; margin: 0; vertical-align: middle; cursor: pointer;',
                     '}',
-                    '.' + SHOW_HIDE_TOGGLE_CLASS + ':hover { text-decoration: underline; }',
+                    '.' + SHOW_HIDE_TOGGLE_CLASS + ':hover { opacity: .6; }',
                 ].join('\n');
                 document.head.appendChild(style);
             }
@@ -10724,7 +10723,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 toggle.className = SHOW_HIDE_TOGGLE_CLASS;
 
                 function showToggleState(expanded) {
-                    toggle.textContent = expanded ? '[hide]' : '[show]';
+                    mbtbUi.addStyle();
+                    toggle.replaceChildren(mbtbIconImg('information', 12, expanded ? 'Hide' : 'Show'));
                     toggle.title = (expanded ? 'Hide ' : 'Show ') + hiddenDescription;
                     toggle.setAttribute('aria-label', toggle.title);
                     toggle.setAttribute('aria-expanded', String(expanded));
@@ -10784,6 +10784,69 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         'label disambiguation: ' + comment.textContent.trim(),
                         toggle => comment.before(toggle)
                     );
+                }
+            }
+
+            // Artist pages: no logo column, but each row's MusicBrainz
+            // relationships (singles, included in, remixes, ...) after its
+            // title: [icon, when this is the source, when it is the target].
+            const BADGES = {
+                'single from': ['cd', () => 'single from', (n, type) => n === 1 ? `1 ${type || 'single'}` : `${n} ${type || 'single'}s`],
+                'included in': ['releaseGroup', n => n === 1 ? 'included in' : `included in ${n}`, n => `includes ${n}`],
+                remix: ['recording', () => 'remix of', n => `${n} remix${n > 1 ? 'es' : ''}`],
+                'live performance': ['event', () => 'live version', n => `${n} live`],
+                cover: ['person', () => 'cover of', n => `${n} cover${n > 1 ? 's' : ''}`],
+                'mashes up': ['magnet', () => 'mash-up of', n => `${n} mash-up${n > 1 ? 's' : ''}`],
+                remaster: ['release', () => 'remaster of', n => `${n} remaster${n > 1 ? 's' : ''}`],
+            };
+            function addBadges(cell, entity, childType) {
+                const groups = new Map(); // "type|direction|target type" -> targets
+                for (const relation of entity.relations || []) {
+                    const target = relation.release_group || relation.release;
+                    if (relation.ended || !target) continue;
+                    const sub = relation.type === 'single from' && relation.direction === 'backward'
+                        ? target['primary-type'] || '' : '';
+                    const key = [relation.type, relation.direction, sub].join('|');
+                    if (!groups.has(key)) groups.set(key, new Map());
+                    groups.get(key).set(target.id, target.title);
+                }
+                if (!groups.size) return;
+                const box = mbtbEl('span', { className: 'mbtb-badges' });
+                for (const [key, targets] of groups) {
+                    const [type, direction, sub] = key.split('|');
+                    const [icon, forward, backward] = BADGES[type] || ['releaseGroup', () => type, n => `${n} ${type}`];
+                    const word = direction === 'forward' ? forward(targets.size)
+                        : backward(targets.size, sub === 'Single' ? 'single' : sub);
+                    const only = targets.size === 1 ? targets.keys().next().value : null;
+                    box.append(' ', mbtbEl('a', { className: 'mbtb-badge',
+                        href: `/${childType}/${only || entity.id}`,
+                        title: `${type}:\n${[...targets.values()].join('\n')}` }, mbtbIconImg(icon, 12), word));
+                }
+                cell.append(box);
+            }
+            async function artistRelationships({ parentMbid, childType }) {
+                if (childType === 'work') return;
+                const cells = new Map();
+                for (const link of document.querySelectorAll(`#content table.tbl > tbody > tr > td a[href^="/${childType}/"]`)) {
+                    const id = link.getAttribute('href').match(new RegExp(`^/${childType}/(${UUID})$`, 'i'))?.[1];
+                    if (id) cells.set(id, link.closest('td'));
+                }
+                const style = document.createElement('style');
+                style.textContent = `
+                    .mbtb-badges { font-size: 11px; white-space: nowrap; }
+                    table.mbtb-squeeze .mbtb-badges { white-space: normal; }
+                    a.mbtb-badge { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; opacity: .8;
+                        white-space: nowrap; vertical-align: middle; }`;
+                document.head.append(style);
+                // The web service's order differs from the page's, so read on
+                // until every row shown has been met.
+                const missing = new Set(cells.keys());
+                for (let offset = 0, total = 1; offset < total && missing.size; offset += 100) {
+                    const data = await mbtbWs(`${childType}?artist=${parentMbid}&inc=${childType}-rels&limit=100&offset=${offset}`);
+                    total = data[`${childType}-count`];
+                    for (const entity of data[`${childType}s`] || []) {
+                        if (missing.delete(entity.id)) addBadges(cells.get(entity.id), entity, childType);
+                    }
                 }
             }
 
@@ -11035,7 +11098,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
                 installStyle();
                 collapseLabelDisambiguations();
-                if (context.parentType === 'artist') return;
+                if (context.parentType === 'artist') return artistRelationships(context);
                 const cellsByMbid = prepareTables(context.childType);
                 if (!cellsByMbid.size) return;
 
@@ -22651,10 +22714,16 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         });
     }
     const label = 'Scan wrong recordings';
-    const scanTool = mbtbUi.tool({ label, order: 10,
-        title: 'Find tracks linked to a recording of another song (title or length too far apart)' });
-    const button = scanTool.link;
-    const status = scanTool.status;
+    const title = 'Find tracks linked to a recording of another song (title or length too far apart)';
+    const bar = release && mbtbTrackBarHost();
+    let button, status;
+    if (bar) {
+        button = mbtbIconButton('search', label, title);
+        button.dataset.order = 5;
+        status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
+        bar.append(button, status);
+    } else ({ link: button, status } = mbtbUi.tool({ label, order: 10, title }));
+    const setLabel = text => { if (bar) mbtbWord(button, text); else button.textContent = text; };
     let running = false;
     let stop = false;
     button.addEventListener('click', event => {
@@ -22666,13 +22735,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         running = true;
         stop = false;
         document.querySelectorAll('.mbtb-wrong-recording').forEach(element => element.remove());
-        button.textContent = 'Stop scan';
+        setLabel('Stop scan');
         status.textContent = 'Scanning...';
         (artistPage ? scanArtist() : scanRelease())
             .catch(error => { status.textContent = `Scan failed: ${error.message}`; })
             .finally(() => {
                 running = false;
-                button.textContent = label;
+                setLabel(label);
             });
     });
 })();
@@ -23772,265 +23841,6 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             (failed ? ` ${failed} could not be checked; reload to retry.` : '');
     })().catch(error => { status.textContent = 'Repeatable edits: ' + error.message; });
 })();
-// ISRC submission (replacement for the MagicISRC website). Paste ISRCs, or
-// arrive from Harmony / userscripts through a MagicISRC link (isrcM-T, isrcN,
-// mbid, edit-note are all understood), review the preview and submit. Each ISRC
-// goes in through the recording edit form with your own session, one edit per
-// recording. Release pages that link to Deezer can prefill from Deezer.
-(() => {
-    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
-    const ISRC_RE = /[A-Z]{2}[A-Z0-9]{3}\d{7}/;
-    const clean = text => String(text || '').toUpperCase().replace(/[\s-]/g, '');
-
-    // Old MagicISRC links go to the release page instead.
-    if (/(^|\.)magicisrc\.kepstin\.ca$/i.test(location.hostname)) {
-        const params = new URLSearchParams(location.search);
-        const mbid = (params.get('mbid') || params.get('musicbrainzid') || '')
-            .match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
-        if (mbid) {
-            params.delete('mbid');
-            params.delete('musicbrainzid');
-            params.set('mbtb-isrc', '1');
-            location.replace(`https://musicbrainz.org/release/${mbid}?${params}`);
-        }
-        return;
-    }
-
-    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
-    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})\/?$/i)?.[1];
-    if (!release) return;
-    const query = new URLSearchParams(location.search);
-    const seeded = query.get('mbtb-isrc') === '1';
-    const deezerAlbum = [...document.querySelectorAll('#sidebar a[href*="deezer.com"], .external_links a[href*="deezer.com"]')]
-        .map(a => a.href.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i)?.[1]).find(Boolean);
-
-    const isrcTool = mbtbUi.tool({ label: 'Submit ISRCs', order: 35, panel: true, sticky: true, inline: mbtbTitleHead,
-        title: 'Add ISRCs to this release\'s recordings (from Deezer, or pasted)',
-        onOpen: () => open().catch(error => { status.textContent = `ISRC import: ${error.message}`; }),
-        onClose: () => hide() });
-    const status = mbtbEl('span', { role: 'status' });
-    const submit = mbtbIconButton('tick', 'Submit', 'Submit the ISRCs typed or pasted in the tracklist', null);
-    submit.disabled = true;
-    isrcTool.panel.append(submit, status);
-    const style = document.createElement('style');
-    style.textContent = `
-        input.mbtb-isrc-new { width: 9.5em; margin-left: .5em; font: 11px monospace; }
-        td.mbtb-isrc input.mbtb-isrc-new { display: block; margin: 0 auto; }
-        input.mbtb-isrc-new.mbtb-bad { border: 1px solid #c00; }`;
-    document.head.append(style);
-
-    let tracks = null; // flat list: { medium, position, title, gid, isrcs }
-    const load = async () => {
-        if (tracks) return tracks;
-        const response = await fetch(`/ws/2/release/${release}?inc=recordings+isrcs&fmt=json`);
-        if (!response.ok) throw new Error(`MusicBrainz HTTP ${response.status}`);
-        const data = await response.json();
-        tracks = [];
-        (data.media || []).forEach((medium, mi) => (medium.tracks || []).forEach((track, ti) => {
-            if (!track.recording) return;
-            tracks.push({
-                medium: medium.position || mi + 1,
-                position: ti + 1,
-                title: track.title,
-                gid: track.recording.id,
-                isrcs: (track.recording.isrcs || []).map(clean),
-            });
-        }));
-        return tracks;
-    };
-
-    const gm = url => new Promise((resolve, reject) => GM_xmlhttpRequest({
-        method: 'GET', url, responseType: 'json',
-        onload: r => r.status === 200 ? resolve(r.response) : reject(new Error(`Deezer HTTP ${r.status}`)),
-        onerror: () => reject(new Error('Deezer request failed')),
-    }));
-
-    // One line per track, in release order; blank = nothing for that track.
-    function seedLines(list) {
-        const lines = list.map(() => '');
-        let sequential = 0;
-        for (const [key, value] of query) {
-            const isrc = value.toUpperCase().match(ISRC_RE)?.[0];
-            if (!isrc) continue;
-            const pair = key.match(/^isrc(\d+)-(\d+)$/i);
-            if (pair) {
-                const at = list.findIndex(t => t.medium === +pair[1] && t.position === +pair[2]);
-                if (at >= 0) lines[at] = isrc;
-            } else if (/^isrc\d+$/i.test(key)) {
-                const at = +key.slice(4) - 1;
-                if (at >= 0 && at < lines.length) lines[at] = isrc;
-                sequential++;
-            }
-        }
-        return lines;
-    }
-
-    let values = []; // one per track, '' = nothing to add
-    const inputs = new Map(); // track index -> its box
-    let stop = null;
-    let plan = [];
-    let busy = false;
-    const code = text => String(text || '').toUpperCase().replace(/[\s-]/g, '').match(ISRC_RE)?.[0] || '';
-
-    function refresh() {
-        const lines = values.map(code);
-        const byIsrc = new Map();
-        lines.forEach(isrc => isrc && byIsrc.set(isrc, (byIsrc.get(isrc) || 0) + 1));
-        const perRecording = new Map();
-        let already = 0;
-        lines.forEach((isrc, i) => {
-            const track = tracks[i];
-            const input = inputs.get(i);
-            const there = isrc && track.isrcs.includes(isrc);
-            const repeated = isrc && byIsrc.get(isrc) > 1;
-            if (input) {
-                input.classList.toggle('mbtb-bad', Boolean(repeated || (values[i] && !isrc)));
-                input.title = there ? 'Already there' : repeated ? 'Used on more than one track' : '';
-            }
-            if (!isrc) return;
-            if (there) { already++; return; }
-            const entry = perRecording.get(track.gid) || { title: track.title, isrcs: [] };
-            if (!entry.isrcs.includes(isrc)) entry.isrcs.push(isrc);
-            perRecording.set(track.gid, entry);
-        });
-        plan = [...perRecording];
-        status.textContent = already ? `${already} already there` : '';
-        mbtbWord(submit, plan.length ? `Submit ${plan.length}` : 'Submit');
-        submit.disabled = !plan.length;
-    }
-
-    // A pasted list fills the boxes from the one it was pasted into.
-    function paste(at, event) {
-        const codes = event.clipboardData.getData('text').toUpperCase().replace(/-/g, '')
-            .match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || [];
-        if (codes.length < 2) return;
-        event.preventDefault();
-        codes.forEach((isrc, i) => {
-            if (at + i >= values.length) return;
-            values[at + i] = isrc;
-            const input = inputs.get(at + i);
-            if (input) input.value = isrc;
-        });
-        refresh();
-    }
-
-    function hide() {
-        stop?.();
-        stop = null;
-        inputs.forEach(input => input.remove());
-        inputs.clear();
-    }
-
-    function show() {
-        stop = mbtbEachTrackRow(({ row, recording, link }) => {
-            const at = tracks.findIndex((track, i) => track.gid === recording && !inputs.get(i)?.isConnected);
-            if (at < 0) return;
-            const input = mbtbEl('input', { type: 'text', className: 'mbtb-isrc-new', placeholder: 'ISRC' });
-            input.value = values[at];
-            input.addEventListener('input', () => { values[at] = input.value; refresh(); });
-            input.addEventListener('paste', event => paste(at, event));
-            inputs.set(at, input);
-            (row.querySelector(':scope > td.mbtb-isrc') || link.closest('td')).append(input);
-        });
-    }
-
-    async function open() {
-        hide();
-        status.textContent = '…';
-        await load();
-        values = tracks.map(() => '');
-        if (query.toString().match(/isrc\d/i)) {
-            values = seedLines(tracks);
-        } else if (deezerAlbum) {
-            try {
-                const deezer = await gm(`https://api.deezer.com/album/${deezerAlbum}/tracks?limit=500`);
-                const by = new Map((deezer.data || []).map(t => [`${t.disk_number || 1}-${t.track_position}`, t.isrc || '']));
-                values = tracks.map(t => by.get(`${t.medium}-${t.position}`) || '');
-            } catch (error) {
-                status.textContent = `Deezer: ${error.message}`;
-                return;
-            }
-        }
-        if (isrcTool.panel.hidden) return;
-        hide();
-        show();
-        refresh();
-    }
-
-    // Edit form of a recording, rebuilt from the page the site itself serves.
-    async function addIsrcs(gid, isrcs, note) {
-        const url = `/recording/${gid}/edit`;
-        const html = await (await fetch(url, { credentials: 'same-origin' })).text();
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const form = [...doc.forms].find(f => (f.getAttribute('method') || '').toLowerCase() === 'post' && f.querySelector('[name$=".name"]'));
-        if (!form) throw new Error('edit form not found (not logged in?)');
-        const body = new URLSearchParams();
-        let isrcCount = 0;
-        for (const el of form.elements) {
-            if (!el.name || el.disabled || el.type === 'submit' || el.type === 'button') continue;
-            if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
-            if (/\.isrcs\.\d+$/.test(el.name)) isrcCount++;
-            if (/\.edit_note$/.test(el.name)) continue;
-            body.append(el.name, el.value);
-        }
-        // The artist credit inputs are drawn by the page's scripts, so read
-        // them from the data the page embeds.
-        const at = html.indexOf('"artist_credit":{"names":');
-        if (at < 0) throw new Error('artist credit not found');
-        const start = html.indexOf('[', at);
-        let depth = 0, end = start;
-        for (let inString = false, i = start; i < html.length; i++) {
-            const c = html[i];
-            if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; }
-            else if (c === '"') inString = true;
-            else if (c === '[' || c === '{') depth++;
-            else if (c === ']' || c === '}') { if (--depth === 0) { end = i + 1; break; } }
-        }
-        const prefix = form.querySelector('[name$=".name"]').name.replace(/\.name$/, '');
-        JSON.parse(html.slice(start, end)).forEach((credit, i) => {
-            const base = `${prefix}.artist_credit.names.${i}`;
-            body.append(`${base}.name`, credit.name);
-            body.append(`${base}.join_phrase`, credit.joinPhrase ?? '');
-            body.append(`${base}.artist.name`, credit.artist.name);
-            body.append(`${base}.artist.id`, credit.artist.id);
-        });
-        isrcs.forEach((isrc, i) => body.append(`${prefix}.isrcs.${isrcCount + i}`, isrc));
-        body.append(`${prefix}.edit_note`, note);
-        const response = await fetch(url, {
-            method: 'POST', credentials: 'same-origin', body,
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        });
-        if (!response.ok || /\/edit\/?$/.test(new URL(response.url).pathname)) {
-            throw new Error('MusicBrainz did not accept the edit');
-        }
-        mbtbRecCache.drop(gid);
-    }
-
-    submit.addEventListener('click', async event => {
-        event.preventDefault();
-        if (busy || !plan.length) return;
-        busy = true;
-        inputs.forEach(input => { input.disabled = true; });
-        submit.disabled = true;
-        const note = mbtbNote(query.get('edit-note') || '', 'Added: the ISRCs', SCRIPT);
-        let done = 0;
-        const failed = [];
-        for (const [gid, entry] of plan) {
-            status.textContent = `Submitting ${done + failed.length + 1}/${plan.length}...`;
-            try {
-                await addIsrcs(gid, entry.isrcs, note);
-                done++;
-            } catch (error) {
-                failed.push(`${entry.title} (${error.message})`);
-            }
-        }
-        status.textContent = `${done} ISRC edit(s) submitted.` + (failed.length ? `\nFailed: ${failed.join('; ')}` : '');
-        inputs.forEach(input => { input.disabled = false; });
-        busy = false;
-    });
-
-    if (seeded || query.toString().match(/isrc\d/i)) isrcTool.open();
-})();
 })();
 // Page layout settings: the userscript manager's menu lists them with ☑/☐
 // like other MusicBrainz scripts; clicking one switches it and reloads.
@@ -24133,24 +23943,24 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const sidebar = document.querySelector('#sidebar');
     if (!sidebar) return;
     const MOVED = new Set(['buttons', 'editing', 'subscriptions']);
-    // The site's own links, shown as icon buttons: [address, icon, word].
+    // The site's own links, shown as buttons with its own words: [address, icon, word, kind].
     const ACTIONS = [
-        [/release-group\/(?:create|add)/, 'releaseGroup', 'Group', 'add'],
-        [/release\/add/, 'release', 'Release', 'add'],
+        [/release-group\/(?:create|add)/, 'releaseGroup', 'Release group', 'add'],
+        [/release\/add(?![-\w])/, 'release', 'Release', 'add'],
         [/recording\/(?:create|add)/, 'recording', 'Recording', 'add'],
         [/work\/(?:create|add)/, 'work', 'Work', 'add'],
         [/event\/(?:create|add)/, 'event', 'Event', 'add'],
-        [/\/split/, 'group', 'Split'],
-        [/annotation/, 'edit', 'Note'],
-        [/merge/, 'magnet', 'Merge'],
-        [/open_edits/, 'openEdits', 'Open edits'],
-        [/\/edits/, 'history', 'History'],
-        [/subscriptions\/[a-z_-]+\/add/, 'tick', 'Follow'],
-        [/subscriptions\/[a-z_-]+\/remove/, 'delete', 'Unfollow'],
-        [/\/subscribers/, 'person', 'Followers'],
-        [/cover-art|event-art/, 'picture', 'Art'],
-        [/collection/, 'collection', 'Collect'],
-        [/\/(?:delete|remove)/, 'delete', 'Remove'],
+        [/\/split/, 'group', 'Split artist'],
+        [/annotation/, 'edit'],
+        [/merge/, 'magnet'],
+        [/open_edits/, 'openEdits'],
+        [/\/edits/, 'history'],
+        [/subscriptions\/[a-z_-]+\/add/, 'tick'],
+        [/subscriptions\/[a-z_-]+\/remove/, 'delete'],
+        [/\/subscribers/, 'person'],
+        [/cover-art|event-art/, 'picture'],
+        [/collection/, 'collection'],
+        [/\/(?:delete|remove)/, 'delete'],
     ];
     const KNOWN = new Set(['additional-details', 'labels', 'release-events', 'rating', 'reviews',
         'external-links', 'editing', 'subscriptions', 'collections']);
@@ -24162,18 +23972,12 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const style = document.createElement('style');
     style.textContent = `
         .mbtb-hidden { display: none !important; }
-        /* The links sit beside the page heading: no row and no menu of their own. */
-        div.tabs.mbtb-actions { float: right; margin: 0 0 0 10px; padding: 0; border: 0; height: auto; max-width: 70%; }
-        div.tabs.mbtb-actions > ul.tabs { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
-            gap: 2px; margin: 0; padding: 0; border: 0; height: auto; overflow: visible; }
-        div.tabs.mbtb-actions > ul.tabs > li { float: none; position: static; margin: 0; }
-        div.tabs.mbtb-actions > ul.tabs > li.mbtb-action > a { display: flex; align-items: center; gap: 3px;
-            margin: 0; padding: 2px 5px; font-size: 11px; }
-        div.tabs.mbtb-actions > ul.tabs > li.mbtb-add-mark { padding: 0 2px; line-height: 0; }
-        /* Too narrow for the words: icons only, names in their tooltips. */
-        /* "Add" words stay longest: the entity icons look alike. */
-        div.tabs.mbtb-actions > ul.tabs.mbtb-compact li.mbtb-action:not([data-group="1"]) .mbtb-word,
-        div.tabs.mbtb-actions > ul.tabs.mbtb-tight li.mbtb-action .mbtb-word { display: none; }`;
+        /* The links follow the page's name and its type line: no row, no menu. */
+        h1.mbtb-has-actions { display: inline-block; vertical-align: middle; }
+        span.mbtb-actions { display: inline; margin-left: 10px; font-size: 11px; font-weight: normal; line-height: 2; }
+        span.mbtb-actions > a.styled-button.mbtb-mini { display: inline-flex; margin: 0 3px 0 0; }
+        span.mbtb-actions > .mbtb-add-mark { display: inline-flex; align-items: center; gap: 3px; margin-right: 4px;
+            vertical-align: middle; opacity: .8; }`;
     document.head.append(style);
 
     // Section start: its key; null for an element that continues the section.
@@ -24198,17 +24002,28 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const ORDER = { editing: 2, subscriptions: 3, buttons: 4 };
     const tabPaths = new Set([...(tabList?.querySelectorAll('a[href]') || [])]
         .map(a => new URL(a.href, location.href).pathname.replace(/\/$/, '')));
-    const heading = document.querySelector('#content > [class$="header"], #content > h1');
-    const holder = mbtbEl('div', { className: 'tabs mbtb-actions' }, mbtbEl('ul', { className: 'tabs' }));
-    const actionList = holder.firstChild;
+    const heading = document.querySelector('#content > [class*="header"], #content > h1');
+    const name = heading?.matches('h1') ? heading : heading?.querySelector(':scope > h1');
+    const typeLine = heading?.querySelector(':scope > p.subheader');
+    // "Add" links follow the name; the others follow the type line under it.
+    function actions(add) {
+        const key = add ? 'add' : 'other';
+        let host = document.querySelector(`span.mbtb-actions[data-kind="${key}"]`);
+        if (host) return host;
+        host = mbtbEl('span', { className: 'mbtb-actions', dataset: { kind: key } });
+        if (add) {
+            host.append(mbtbEl('span', { className: 'mbtb-add-mark' }, mbtbIconImg('add', 12, 'Add'), 'Add'));
+            name.classList.add('mbtb-has-actions');
+            name.after(host);
+        } else if (typeLine) typeLine.append(host);
+        else if (name) name.after(host);
+        else tabs?.before(host);
+        return host;
+    }
     function place(item) {
-        if (!holder.isConnected) {
-            if (heading && heading.tagName !== 'H1') heading.prepend(holder);
-            else if (heading) heading.before(holder);
-            else tabs?.before(holder);
-        }
-        const after = [...actionList.children].find(li => Number(li.dataset.group) > Number(item.dataset.group));
-        actionList.insertBefore(item, after || null);
+        const host = actions(item.dataset.kind === 'add' && Boolean(name));
+        const after = [...host.querySelectorAll(':scope > a')].find(a => Number(a.dataset.group) > Number(item.dataset.group));
+        host.insertBefore(item, after || null);
     }
     function nativeTab(link, group) {
         mbtbUi.addStyle();
@@ -24217,22 +24032,16 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         try { path = new URL(link.href, location.href).pathname.replace(/\/$/, ''); } catch { /* keep */ }
         if (path && tabPaths.has(path) && link.getAttribute('href') !== '#') return null;
         tabPaths.add(path);
-        link.classList.remove('styled-button');
         const href = link.getAttribute('href') || '';
         const [, icon, word, kind] = ACTIONS.find(([pattern]) => pattern.test(href)) || [];
-        if (icon) {
-            const name = link.textContent.trim();
-            link.title = name;
-            link.setAttribute('aria-label', name);
-            link.replaceChildren(mbtbIconImg(icon, 14), mbtbEl('span', { className: 'mbtb-word' }, word));
-        }
-        // "Add ..." links come first, behind one plus sign.
-        if (kind === 'add' && !actionList.querySelector(':scope > li.mbtb-add-mark')) {
-            place(mbtbEl('li', { className: 'mbtb-action mbtb-add-mark', title: 'Add', dataset: { group: 0 } }, mbtbIconImg('add', 12, 'Add')));
-        }
-        const item = mbtbEl('li', { className: 'mbtb-action', dataset: { group: kind === 'add' ? 1 : ORDER[group] || 9 } }, link);
-        place(item);
-        return item;
+        const text = link.textContent.trim();
+        link.title = text;
+        link.className = `${link.className} styled-button mbtb-mini`.trim();
+        link.replaceChildren(...(icon ? [mbtbIconImg(icon, 12)] : []), mbtbEl('span', {}, word || text));
+        link.dataset.group = ORDER[group] || 9;
+        link.dataset.kind = kind || '';
+        place(link);
+        return link;
     }
     function moveLinks(list, key) {
         list.querySelectorAll(':scope > li > a[href]').forEach(link => nativeTab(link, key));
@@ -24270,7 +24079,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             }
             current = key;
             if (!mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
-            if (!MOVED.has(key) || !(heading || tabs) || element.classList.contains('mbtb-hidden')) continue;
+            if (!MOVED.has(key) || !(name || tabs) || element.classList.contains('mbtb-hidden')) continue;
             if (element.tagName === 'H2') { element.classList.add('mbtb-hidden'); continue; }
             if (element.matches('ul.links')) moveLinks(element, key);
             else if (element.matches('a.listenbrainz-button')) nativeTab(element, 'buttons');
@@ -24279,21 +24088,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         const visible = [...sidebar.children].some(element => !element.classList.contains('mbtb-hidden')
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
         sidebar.classList.toggle('mbtb-hidden', !visible);
-        fit();
     }
-    // Words go when they would wrap the buttons or the page's title.
-    function fit() {
-        if (!actionList.childElementCount) return;
-        actionList.classList.remove('mbtb-compact', 'mbtb-tight');
-        const title = heading?.querySelector('h1') || heading;
-        const tall = () => actionList.lastElementChild.offsetTop > actionList.firstElementChild.offsetTop + 8
-            || (title && title.offsetHeight > parseFloat(getComputedStyle(title).fontSize) * 2);
-        for (const step of ['mbtb-compact', 'mbtb-tight']) {
-            if (!tall()) return;
-            actionList.classList.add(step);
-        }
-    }
-    window.addEventListener('resize', fit);
     apply();
     // Other scripts add sidebar items later; sort them in the same way.
     new MutationObserver(apply).observe(sidebar, { childList: true });
@@ -24371,7 +24166,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             if (done.has(link)) continue;
             done.add(link);
             // Not in the page heading (the Edit tab edits this entity) or its subheader.
-            if (link.closest('ul.tabs, .mbtb-tools, .mbtb-mmr, #sidebar, table.details, [id$="-relationships"], h1, p.subheader') || link.classList.contains('icon')) continue;
+            if (link.closest('ul.tabs, .mbtb-actions, .mbtb-badges, .mbtb-tools,  .mbtb-mmr, #sidebar, table.details, [id$="-relationships"], h1, p.subheader') || link.classList.contains('icon')) continue;
             if (!link.textContent.trim()) continue;
             let url;
             try { url = new URL(link.href, location.href); } catch { continue; }
@@ -24564,11 +24359,71 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
 const MBTB_RELEASE_ID = MBTB_ON_MB
     ? (location.pathname.match(/^\/release\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/disc\/\d+)?\/?$/i)?.[1] || '').toLowerCase()
     : '';
-// The tracklist's "Title" heading: a function's controls sit in it while open.
-function mbtbTitleHead() {
-    return [...document.querySelectorAll('#content table.tbl.medium > tbody > tr.subh > th')]
-        .find(th => th.textContent.trim().startsWith('Title')) || null;
+// The line of buttons beside the "Tracklist" heading.
+function mbtbTrackBarHost() {
+    const heading = document.querySelector('#content h2.tracklist');
+    if (!heading) return null;
+    let bar = heading.querySelector(':scope > .mbtb-trackbar');
+    if (!bar) {
+        mbtbUi.addStyle();
+        bar = mbtbEl('span', { className: 'mbtb-trackbar' });
+        heading.append(bar);
+    }
+    return bar;
 }
+
+// Tracklist functions: one button each beside the "Tracklist" heading. A
+// function's one field and button open right after them; one at a time.
+const mbtbTrackBar = (() => {
+    const tools = [];
+    let listening = false;
+    function host() {
+        const bar = mbtbTrackBarHost();
+        if (bar && !listening) {
+            listening = true;
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape') tools.forEach(tool => tool.close());
+            });
+        }
+        return bar;
+    }
+    return ({ icon, label, title, order, onOpen, onClose }) => {
+        const status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
+        const panel = mbtbEl('span', { className: 'mbtb-inline', hidden: true }, status);
+        const button = mbtbIconButton(icon, label, title, () => (panel.hidden ? api.open() : api.close()));
+        button.dataset.order = order;
+        const api = {
+            panel,
+            set(...controls) { panel.replaceChildren(...controls, status); },
+            setStatus(text, kind = '') {
+                status.textContent = text || '';
+                status.className = `mbtb-status${kind ? ` mbtb-${kind}` : ''}`;
+            },
+            open() {
+                if (!panel.hidden) return;
+                tools.forEach(tool => tool.close());
+                panel.hidden = false;
+                button.classList.add('mbtb-on');
+                onOpen?.();
+            },
+            close() {
+                if (panel.hidden) return;
+                panel.hidden = true;
+                button.classList.remove('mbtb-on');
+                api.setStatus('');
+                onClose?.();
+            },
+        };
+        const parent = host();
+        if (parent) {
+            const next = [...parent.querySelectorAll(':scope > button')].find(other => Number(other.dataset.order) > order);
+            parent.insertBefore(button, next || parent.querySelector(':scope > .mbtb-inline'));
+            parent.append(panel);
+            tools.push(api);
+        }
+        return api;
+    };
+})();
 // Track rows shown in the tracklist: { row, track, recording, cell }.
 function mbtbTrackRows() {
     return [...document.querySelectorAll('#content table.tbl.medium > tbody > tr[id]')].map(row => {
@@ -24678,8 +24533,7 @@ const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/
     }).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
 })();
 
-// Ticks in the tracklist, shared by the tools that work on a choice of
-// recordings (Mark as video, Recording comments). Like choosing files:
+// Ticks in the tracklist, shared by the tracklist tools. Like choosing files:
 // click ticks one, Shift+click ticks or unticks the whole range from the
 // last one clicked, and dragging over the boxes ticks or unticks every box
 // passed. Shown while one of those tools is open.
@@ -24761,12 +24615,267 @@ const mbtbTicks = (() => {
         ticked: () => [...boxes].filter(([, box]) => box.checked && box.isConnected).map(([gid]) => gid),
         all: () => [...boxes].filter(([, box]) => box.isConnected).map(([gid]) => gid),
         setAll(state) { boxes.forEach(box => set(box, state)); changed(); },
-        // One "tick all" box with the count after it.
-        bar(count) {
-            const all = mbtbEl('input', { type: 'checkbox', title: 'Tick all', onchange: () => this.setAll(all.checked) });
-            return mbtbEl('label', { title: 'Ticked recordings' }, all, count);
-        },
     };
+})();
+
+// ISRC submission (replacement for the MagicISRC website). Paste ISRCs, or
+// arrive from Harmony / userscripts through a MagicISRC link (isrcM-T, isrcN,
+// mbid, edit-note are all understood), review the preview and submit. Each ISRC
+// goes in through the recording edit form with your own session, one edit per
+// recording. Release pages that link to Deezer can prefill from Deezer.
+(() => {
+    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+    const ISRC_RE = /[A-Z]{2}[A-Z0-9]{3}\d{7}/;
+    const clean = text => String(text || '').toUpperCase().replace(/[\s-]/g, '');
+
+    // Old MagicISRC links go to the release page instead.
+    if (/(^|\.)magicisrc\.kepstin\.ca$/i.test(location.hostname)) {
+        const params = new URLSearchParams(location.search);
+        const mbid = (params.get('mbid') || params.get('musicbrainzid') || '')
+            .match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+        if (mbid) {
+            params.delete('mbid');
+            params.delete('musicbrainzid');
+            params.set('mbtb-isrc', '1');
+            location.replace(`https://musicbrainz.org/release/${mbid}?${params}`);
+        }
+        return;
+    }
+
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})\/?$/i)?.[1];
+    if (!release) return;
+    const query = new URLSearchParams(location.search);
+    const seeded = query.get('mbtb-isrc') === '1';
+    const deezerAlbum = [...document.querySelectorAll('#sidebar a[href*="deezer.com"], .external_links a[href*="deezer.com"]')]
+        .map(a => a.href.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i)?.[1]).find(Boolean);
+
+    const ticks = mbtbTicks.use({ onChange: () => tracks && assign() });
+    const isrcTool = mbtbTrackBar({ icon: 'add', label: 'Submit ISRCs', order: 2,
+        title: 'Add ISRCs to this release\'s recordings (from Deezer, or pasted)',
+        onOpen: () => { ticks.open(); field.focus(); open().catch(error => isrcTool.setStatus(`ISRC import: ${error.message}`, 'bad')); },
+        onClose: () => { hide(); mbtbTicks.setAll(false); ticks.close(); } });
+    const field = mbtbEl('input', { type: 'text', placeholder: 'Paste ISRCs',
+        title: 'Paste the ISRCs in track order; they go to every track, or to the ticked ones' });
+    const submit = mbtbIconButton('tick', 'Submit', 'Submit the new ISRCs shown in the tracklist', null);
+    submit.disabled = true;
+    isrcTool.set(field, submit);
+    const style = document.createElement('style');
+    style.textContent = `
+        .mbtb-isrc-new { margin-left: .5em; font: bold 11px monospace; color: #080; }
+        td.mbtb-isrc .mbtb-isrc-new { display: block; margin: 0; }
+        .mbtb-isrc-new.mbtb-bad { color: #c00; }
+        .mbtb-isrc-new.mbtb-old { color: inherit; opacity: .5; font-weight: normal; }`;
+    document.head.append(style);
+
+    let tracks = null; // flat list: { medium, position, title, gid, isrcs }
+    const load = async () => {
+        if (tracks) return tracks;
+        const response = await fetch(`/ws/2/release/${release}?inc=recordings+isrcs&fmt=json`);
+        if (!response.ok) throw new Error(`MusicBrainz HTTP ${response.status}`);
+        const data = await response.json();
+        tracks = [];
+        (data.media || []).forEach((medium, mi) => (medium.tracks || []).forEach((track, ti) => {
+            if (!track.recording) return;
+            tracks.push({
+                medium: medium.position || mi + 1,
+                position: ti + 1,
+                title: track.title,
+                gid: track.recording.id,
+                isrcs: (track.recording.isrcs || []).map(clean),
+            });
+        }));
+        return tracks;
+    };
+
+    const gm = url => new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'GET', url, responseType: 'json',
+        onload: r => r.status === 200 ? resolve(r.response) : reject(new Error(`Deezer HTTP ${r.status}`)),
+        onerror: () => reject(new Error('Deezer request failed')),
+    }));
+
+    // One line per track, in release order; blank = nothing for that track.
+    function seedLines(list) {
+        const lines = list.map(() => '');
+        let sequential = 0;
+        for (const [key, value] of query) {
+            const isrc = value.toUpperCase().match(ISRC_RE)?.[0];
+            if (!isrc) continue;
+            const pair = key.match(/^isrc(\d+)-(\d+)$/i);
+            if (pair) {
+                const at = list.findIndex(t => t.medium === +pair[1] && t.position === +pair[2]);
+                if (at >= 0) lines[at] = isrc;
+            } else if (/^isrc\d+$/i.test(key)) {
+                const at = +key.slice(4) - 1;
+                if (at >= 0 && at < lines.length) lines[at] = isrc;
+                sequential++;
+            }
+        }
+        return lines;
+    }
+
+    let values = []; // one per track, '' = nothing to add
+    let prefill = []; // from the address or Deezer
+    const marks = new Map(); // track index -> its text in the tracklist
+    let stop = null;
+    let plan = [];
+    let busy = false;
+
+    // Pasted ISRCs go to the ticked tracks, else to all, in order.
+    function assign() {
+        const pasted = field.value.toUpperCase().replace(/-/g, '').match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || [];
+        const ticked = new Set(mbtbTicks.ticked());
+        const targets = tracks.map((track, i) => i).filter(i => !ticked.size || ticked.has(tracks[i].gid));
+        values = tracks.map(() => '');
+        targets.forEach((i, n) => { values[i] = (pasted.length ? pasted[n] : prefill[i]) || ''; });
+        refresh(Math.max(0, pasted.length - targets.length));
+    }
+
+    function refresh(spare = 0) {
+        const byIsrc = new Map();
+        values.forEach(isrc => isrc && byIsrc.set(isrc, (byIsrc.get(isrc) || 0) + 1));
+        const perRecording = new Map();
+        let already = 0;
+        values.forEach((isrc, i) => {
+            const track = tracks[i];
+            const mark = marks.get(i);
+            const there = Boolean(isrc) && track.isrcs.includes(isrc);
+            const repeated = Boolean(isrc) && byIsrc.get(isrc) > 1;
+            if (mark) {
+                mark.textContent = isrc;
+                mark.classList.toggle('mbtb-old', there);
+                mark.classList.toggle('mbtb-bad', repeated);
+                mark.title = there ? 'Already there' : repeated ? 'Used on more than one track' : 'New';
+            }
+            if (!isrc) return;
+            if (there) { already++; return; }
+            const entry = perRecording.get(track.gid) || { title: track.title, isrcs: [] };
+            if (!entry.isrcs.includes(isrc)) entry.isrcs.push(isrc);
+            perRecording.set(track.gid, entry);
+        });
+        plan = [...perRecording];
+        isrcTool.setStatus([already && `${already} already there`, spare && `${spare} too many`].filter(Boolean).join(', '));
+        mbtbWord(submit, plan.length ? `Submit ${plan.length}` : 'Submit');
+        submit.disabled = !plan.length;
+    }
+    field.addEventListener('input', () => tracks && assign());
+
+    function hide() {
+        stop?.();
+        stop = null;
+        marks.forEach(mark => mark.remove());
+        marks.clear();
+    }
+
+    function show() {
+        stop = mbtbEachTrackRow(({ row, recording, link }) => {
+            const at = tracks.findIndex((track, i) => track.gid === recording && !marks.get(i)?.isConnected);
+            if (at < 0) return;
+            const mark = mbtbEl('span', { className: 'mbtb-isrc-new' });
+            mark.textContent = values[at] || '';
+            marks.set(at, mark);
+            const cell = row.querySelector(':scope > td.mbtb-isrc');
+            if (cell) cell.append(mark);
+            else (link.closest('span.mp, span.name-variation') || link).after(mark);
+        });
+    }
+
+    async function open() {
+        hide();
+        isrcTool.setStatus('…');
+        await load();
+        prefill = [];
+        if (query.toString().match(/isrc\d/i)) {
+            prefill = seedLines(tracks);
+        } else if (deezerAlbum) {
+            try {
+                const deezer = await gm(`https://api.deezer.com/album/${deezerAlbum}/tracks?limit=500`);
+                const by = new Map((deezer.data || []).map(t => [`${t.disk_number || 1}-${t.track_position}`, t.isrc || '']));
+                prefill = tracks.map(t => by.get(`${t.medium}-${t.position}`) || '');
+            } catch (error) {
+                isrcTool.setStatus(`Deezer: ${error.message}`, 'bad');
+            }
+        }
+        if (isrcTool.panel.hidden) return;
+        hide();
+        values = tracks.map(() => '');
+        show();
+        assign();
+    }
+
+    // Edit form of a recording, rebuilt from the page the site itself serves.
+    async function addIsrcs(gid, isrcs, note) {
+        const url = `/recording/${gid}/edit`;
+        const html = await (await fetch(url, { credentials: 'same-origin' })).text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const form = [...doc.forms].find(f => (f.getAttribute('method') || '').toLowerCase() === 'post' && f.querySelector('[name$=".name"]'));
+        if (!form) throw new Error('edit form not found (not logged in?)');
+        const body = new URLSearchParams();
+        let isrcCount = 0;
+        for (const el of form.elements) {
+            if (!el.name || el.disabled || el.type === 'submit' || el.type === 'button') continue;
+            if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
+            if (/\.isrcs\.\d+$/.test(el.name)) isrcCount++;
+            if (/\.edit_note$/.test(el.name)) continue;
+            body.append(el.name, el.value);
+        }
+        // The artist credit inputs are drawn by the page's scripts, so read
+        // them from the data the page embeds.
+        const at = html.indexOf('"artist_credit":{"names":');
+        if (at < 0) throw new Error('artist credit not found');
+        const start = html.indexOf('[', at);
+        let depth = 0, end = start;
+        for (let inString = false, i = start; i < html.length; i++) {
+            const c = html[i];
+            if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; }
+            else if (c === '"') inString = true;
+            else if (c === '[' || c === '{') depth++;
+            else if (c === ']' || c === '}') { if (--depth === 0) { end = i + 1; break; } }
+        }
+        const prefix = form.querySelector('[name$=".name"]').name.replace(/\.name$/, '');
+        JSON.parse(html.slice(start, end)).forEach((credit, i) => {
+            const base = `${prefix}.artist_credit.names.${i}`;
+            body.append(`${base}.name`, credit.name);
+            body.append(`${base}.join_phrase`, credit.joinPhrase ?? '');
+            body.append(`${base}.artist.name`, credit.artist.name);
+            body.append(`${base}.artist.id`, credit.artist.id);
+        });
+        isrcs.forEach((isrc, i) => body.append(`${prefix}.isrcs.${isrcCount + i}`, isrc));
+        body.append(`${prefix}.edit_note`, note);
+        const response = await fetch(url, {
+            method: 'POST', credentials: 'same-origin', body,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        if (!response.ok || /\/edit\/?$/.test(new URL(response.url).pathname)) {
+            throw new Error('MusicBrainz did not accept the edit');
+        }
+        mbtbRecCache.drop(gid);
+    }
+
+    submit.addEventListener('click', async event => {
+        event.preventDefault();
+        if (busy || !plan.length) return;
+        busy = true;
+        field.disabled = true;
+        submit.disabled = true;
+        const note = mbtbNote(query.get('edit-note') || '', 'Added: the ISRCs', SCRIPT);
+        let done = 0;
+        const failed = [];
+        for (const [gid, entry] of plan) {
+            isrcTool.setStatus(`${done + failed.length + 1}/${plan.length}`);
+            try {
+                await addIsrcs(gid, entry.isrcs, note);
+                done++;
+            } catch (error) {
+                failed.push(`${entry.title} (${error.message})`);
+            }
+        }
+        isrcTool.setStatus(`${done} submitted` + (failed.length ? `; not submitted: ${failed.join('; ')}` : ''), failed.length ? 'bad' : 'ok');
+        field.disabled = false;
+        busy = false;
+    });
+
+    if (seeded || query.toString().match(/isrc\d/i)) isrcTool.open();
 })();
 
 // ---------------------------------------------------------------------------
@@ -24774,135 +24883,115 @@ const mbtbTicks = (() => {
 // release pages; the ticked recordings, all edits in one request.
 (() => {
     if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
-    let video = new Set();
-    const count = mbtbEl('span');
-    const note = mbtbUi.editNote('video', 'Edit note');
-    note.rows = 1;
-    const votable = mbtbUi.check('votable');
-    votable.label.title = 'Make all edits votable';
-    const submit = mbtbIconButton('video', 'Video', 'Mark the ticked recordings as videos',
+    let video = new Set(), all = [];
+    const submit = mbtbIconButton('video', 'Mark', 'Mark these recordings as videos',
         () => send().catch(error => tool.setStatus(error.message, 'bad')));
     const ticks = mbtbTicks.use({ onChange: () => update() });
-    const tool = mbtbUi.tool({
-        label: 'Mark as video', order: 30, panel: true, sticky: true, inline: mbtbTitleHead,
-        title: 'Mark the ticked recordings of this release as videos',
-        onOpen: () => { ticks.open(); load(); update(); }, onClose: () => ticks.close(),
-    });
-    tool.panel.append(mbtbTicks.bar(count), note, votable.label, submit);
+    const tool = mbtbTrackBar({ icon: 'video', label: 'Mark as video', order: 3,
+        title: 'Mark every recording of this release, or only the ticked ones, as a video',
+        onOpen: () => { ticks.open(); update(); load().catch(error => tool.setStatus(error.message, 'bad')); },
+        onClose: () => { mbtbTicks.setAll(false); ticks.close(); } });
+    tool.set(submit);
     async function load() {
         const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
-        video = new Set(release.media.flatMap(medium => medium.tracks || [])
-            .filter(track => track.recording.video).map(track => track.recording.id));
+        const tracks = release.media.flatMap(medium => medium.tracks || []);
+        all = [...new Set(tracks.map(track => track.recording.id))];
+        video = new Set(tracks.filter(track => track.recording.video).map(track => track.recording.id));
         update();
     }
-    function chosen() { return mbtbTicks.ticked().filter(gid => !video.has(gid)); }
+    const targets = () => {
+        const ticked = mbtbTicks.ticked();
+        return (ticked.length ? ticked : all).filter(gid => !video.has(gid));
+    };
     function update() {
-        const ticked = mbtbTicks.ticked().length, already = ticked - chosen().length;
-        count.textContent = `${ticked}${already ? ` (${already} video)` : ''}`;
-        submit.disabled = !chosen().length;
+        const count = targets().length;
+        mbtbWord(submit, count ? `Mark ${count}` : 'Mark');
+        submit.disabled = !count;
     }
     async function send() {
-        const gids = chosen();
+        const gids = targets();
         if (!gids.length) return;
         submit.disabled = true;
-        tool.setStatus(`Submitting ${gids.length} edit(s)...`);
+        tool.setStatus('…');
         await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, video: true })),
-            mbtbNote(note.value, `Marked: ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video`, MBTB_SCRIPT_URL),
-            votable.input.checked);
+            mbtbNote('', `Marked: ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video`, MBTB_SCRIPT_URL));
         gids.forEach(gid => video.add(gid));
         update();
-        tool.setStatus(`${gids.length} edit(s) submitted.`, 'ok');
+        tool.setStatus(`${gids.length} submitted`, 'ok');
     }
 })();
 
 // ---------------------------------------------------------------------------
-// Recording comments (after murdos's "Set recording comments for a release"):
-// release pages; a box after each recording to edit its comment, and one
-// comment for all the ticked recordings. Changed ones go in one request.
+// Edit disambiguation: one field; it goes to every recording of the release,
+// or only to the ticked ones, in one request.
 (() => {
     if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
-    const style = document.createElement('style');
-    style.textContent = `
-        input.mbtb-recording-comment { margin-left: .5em; width: 22em; max-width: 45%; font-size: 11px; padding: 0 3px;
-            background: inherit; color: inherit; border: 1px solid #999; }
-        input.mbtb-recording-comment.mbtb-changed { border-color: #c00; }`;
-    document.head.append(style);
-    const inputs = new Map(); // recording gid -> input
-    let stop = null;
-    const count = mbtbEl('span');
-    const common = mbtbEl('input', { type: 'text', placeholder: 'Comment', title: 'Comment for the ticked recordings' });
-    const apply = mbtbIconButton('tick', 'Apply', 'Put this comment on the ticked recordings', () => {
-        for (const gid of mbtbTicks.ticked()) {
-            const input = inputs.get(gid);
-            if (input) { input.value = common.value; mark(input); }
-        }
-        update();
-    });
-    const note = mbtbUi.editNote('recording-comments');
-    note.rows = 1;
-    const votable = mbtbUi.check('votable');
-    votable.label.title = 'Make all edits votable';
-    const submit = mbtbIconButton('edit', 'Submit', 'Submit the changed comments (marked red)',
+    let current = new Map(); // recording -> disambiguation
+    const field = mbtbEl('input', { type: 'text', placeholder: 'Disambiguation', title: 'The new disambiguation; Enter applies it' });
+    const submit = mbtbIconButton('tick', 'Apply', 'Submit this disambiguation',
         () => send().catch(error => tool.setStatus(error.message, 'bad')));
     const ticks = mbtbTicks.use({ onChange: () => update() });
-    const tool = mbtbUi.tool({
-        label: 'Recording comments', order: 31, panel: true, sticky: true, inline: mbtbTitleHead,
-        title: 'Edit the disambiguation comments of this release\'s recordings',
-        onOpen: () => { ticks.open(); show().catch(error => tool.setStatus(error.message, 'bad')); },
-        onClose: () => { ticks.close(); hide(); },
+    const tool = mbtbTrackBar({ icon: 'edit', label: 'Edit disambiguation', order: 1,
+        title: 'Set the disambiguation of every recording of this release, or only of the ticked ones',
+        onOpen: () => {
+            ticks.open();
+            update();
+            field.focus();
+            load().catch(error => tool.setStatus(error.message, 'bad'));
+        },
+        onClose: () => { mbtbTicks.setAll(false); ticks.close(); } });
+    tool.set(field, submit);
+    field.addEventListener('input', () => update());
+    field.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); if (!submit.disabled) submit.click(); }
     });
-    tool.panel.append(mbtbTicks.bar(count), common, apply, note, votable.label, submit);
-    const mark = input => input.classList.toggle('mbtb-changed', input.value.trim() !== input.dataset.old);
-    const changedInputs = () => [...inputs].filter(([, input]) => input.isConnected && input.value.trim() !== input.dataset.old);
-    function update() {
-        count.textContent = `${mbtbTicks.ticked().length}`;
-        apply.disabled = !mbtbTicks.ticked().length;
-        const changed = changedInputs().length;
-        mbtbWord(submit, changed ? `Submit ${changed}` : 'Submit');
-        submit.disabled = !changed;
-    }
-    async function show() {
+    async function load() {
         const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
-        const comments = new Map(release.media.flatMap(medium => medium.tracks || [])
-            .map(track => [track.recording.id, track.recording.disambiguation || '']));
-        if (tool.panel.hidden) return;
-        stop?.();
-        stop = mbtbEachTrackRow(({ recording, link }) => {
-            if (inputs.has(recording)) return;
-            const input = mbtbEl('input', { type: 'text', className: 'mbtb-recording-comment', placeholder: 'comment' });
-            input.value = input.dataset.old = comments.get(recording) ?? '';
-            input.addEventListener('input', () => { mark(input); update(); });
-            inputs.set(recording, input);
-            (link.parentElement.matches('span.mp, span.name-variation') ? link.parentElement : link).after(input);
-        });
-        inputs.forEach(input => { input.hidden = false; });
+        if (!current.size) {
+            current = new Map(release.media.flatMap(medium => medium.tracks || [])
+                .map(track => [track.recording.id, track.recording.disambiguation || '']));
+        }
         update();
     }
-    function hide() {
-        stop?.();
-        stop = null;
-        inputs.forEach(input => { input.hidden = true; });
+    const targets = () => {
+        const ticked = mbtbTicks.ticked();
+        const value = field.value.trim();
+        return (ticked.length ? ticked : [...current.keys()]).filter(gid => current.get(gid) !== value);
+    };
+    function update() {
+        const count = field.value.trim() ? targets().length : 0;
+        mbtbWord(submit, count ? `Apply to ${count}` : 'Apply');
+        submit.disabled = !count;
     }
     async function send() {
-        const changed = changedInputs();
-        if (!changed.length) return;
+        const value = field.value.trim();
+        const gids = targets();
+        if (!value || !gids.length) return;
         submit.disabled = true;
-        tool.setStatus(`Submitting ${changed.length} edit(s)...`);
-        await mbtbCreateEdits(changed.map(([gid, input]) => ({ edit_type: 72, to_edit: gid, comment: input.value.trim() })),
-            mbtbNote(note.value, `Changed: the comments of ${changed.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID}`, MBTB_SCRIPT_URL),
-            votable.input.checked);
-        changed.forEach(([, input]) => { input.value = input.dataset.old = input.value.trim(); mark(input); });
+        tool.setStatus('…');
+        await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, comment: value })),
+            mbtbNote('', `Changed: the disambiguation of ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} to “${value}”`, MBTB_SCRIPT_URL));
+        gids.forEach(gid => current.set(gid, value));
+        mbtbRecCache.put(Object.fromEntries(gids.map(gid => [gid, [value]])), 'd');
+        for (const { recording, link, cell } of mbtbTrackRows()) {
+            if (!gids.includes(recording)) continue;
+            let comment = cell.querySelector('.mbtb-comment');
+            if (!comment) {
+                comment = mbtbEl('span', { className: 'comment mbtb-comment' });
+                (link.closest('span.mp, span.name-variation') || link).after(' ', comment);
+            }
+            comment.textContent = `(${value})`;
+        }
         update();
-        tool.setStatus(`${changed.length} edit(s) submitted.`, 'ok');
+        tool.setStatus(`${gids.length} submitted`, 'ok');
     }
 })();
 
 // ---------------------------------------------------------------------------
 // Merge recordings (after jesus2099's "mb. MASS MERGE RECORDINGS").
-// Release pages: another release's recordings are matched to this release's
-// tracks (in order, by title, or by title and artist); each pair is merged
-// with one click or all at once, into the older recording by default. The
-// edit note says why the two are the same. Release group pages: every
+// Release pages: paste another release's link; its recordings are matched to
+// this release's tracks by title, and the pairs (or the ticked ones) are
+// merged into the older recording. The edit note says why. Release group pages: every
 // recording of the group in one list, alike titles next to each other.
 (() => {
     if (!MBTB_ON_MB || !mbtbLoggedIn()) return;
@@ -24918,20 +25007,20 @@ const mbtbTicks = (() => {
     if (rgMatch) return releaseGroupList(rgMatch[1].toLowerCase());
     if (!MBTB_RELEASE_ID) return;
 
-    const remoteInput = mbtbEl('input', { type: 'text', placeholder: 'Merge with: release link',
-        title: 'Other release: link or MBID (…/disc/2 for one disc)' });
-    const mode = mbtbEl('select', { title: 'How the tracks are matched' },
-        mbtbEl('option', { value: 'order', title: 'in track order' }, 'By order'),
-        mbtbEl('option', { value: 'title', title: 'by same titles' }, 'By title'),
-        mbtbEl('option', { value: 'title-ac', title: 'by same titles and artists' }, 'Title + artist'));
-    const offset = mbtbEl('select', { title: 'Their first track lines up with this track of ours' });
-    const note = mbtbUi.editNote('merge-recordings', 'Edit note (required)');
-    note.rows = 1;
-    note.title = 'Why are these the same recordings?';
-    const mergeAll = mbtbIconButton('magnet', 'Merge', 'Merge all matched pairs', () => runAll());
-    const tool = mbtbUi.tool({ label: 'Merge recordings', order: 20, panel: true, sticky: true, inline: mbtbTitleHead,
-        title: 'Merge this release\'s recordings with another release\'s' });
-    tool.panel.append(remoteInput, mode, offset, note, mergeAll);
+    const remoteInput = mbtbEl('input', { type: 'text', placeholder: 'Other release link',
+        title: 'Link or MBID of the other release (…/disc/2 for one disc)' });
+    const mergeAll = mbtbIconButton('magnet', 'Merge', 'Merge these recordings; merges cannot be undone', () => runAll());
+    mergeAll.disabled = true;
+    const ticks = mbtbTicks.use({ onChange: () => count() });
+    const tool = mbtbTrackBar({ icon: 'magnet', label: 'Merge recordings', order: 4,
+        title: 'Merge this release\'s recordings with another release\'s',
+        onOpen: () => {
+            ticks.open();
+            remoteInput.focus();
+            if (remote) pair();
+        },
+        onClose: () => { clearRows(); mbtbTicks.setAll(false); ticks.close(); } });
+    tool.set(remoteInput, mergeAll);
 
     let local = null, remote = null, remoteDisc = 0, stopRows = null;
     const pairs = new Map(); // local track gid -> pair
@@ -24948,45 +25037,68 @@ const mbtbTicks = (() => {
         const match = remoteInput.value.match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/disc\/(\d+))?/i);
         if (match) load(match[1].toLowerCase(), Number(match[2] || 0)).catch(error => tool.setStatus(error.message, 'bad'));
     });
-    mode.addEventListener('change', () => remote && pair());
-    offset.addEventListener('change', () => remote && pair());
 
     async function load(gid, disc) {
-        tool.setStatus('Loading...');
+        tool.setStatus('…');
         [local, remote] = await Promise.all([mbtbReleaseData(MBTB_RELEASE_ID), mbtbReleaseData(gid)]);
         remoteDisc = disc;
-        const localTracks = flatTracks(local);
-        offset.replaceChildren(...localTracks.map((track, i) =>
-            mbtbEl('option', { value: i }, `${local.media.length > 1 ? `${track.medium}.` : ''}${track.position}. ${track.title}`)));
-        tool.setStatus(`${remote.title} (${remote.media.length} medium${remote.media.length > 1 ? 's' : ''})`);
+        if (tool.panel.hidden) return;
+        tool.setStatus(remote.title);
         pair();
     }
 
+    function clearRows() {
+        stopRows?.();
+        stopRows = null;
+        document.querySelectorAll('.mbtb-mmr').forEach(node => node.remove());
+    }
+
+    // Same title at the same position, then same title anywhere, then the same
+    // position when the lengths agree within 4 s.
     function pair() {
         let theirs = flatTracks(remote);
         if (remoteDisc) theirs = theirs.filter(track => track.medium === remoteDisc);
         const ours = flatTracks(local);
-        document.querySelectorAll('.mbtb-mmr').forEach(node => node.remove());
-        stopRows?.();
+        clearRows();
         pairs.clear();
         const used = new Set();
-        ours.forEach((track, i) => {
-            let other = null;
-            if (mode.value === 'order') other = theirs[i - Number(offset.value || 0)] || null;
-            else {
-                other = theirs.find(candidate => !used.has(candidate) && mbtbLoose(candidate.title) === mbtbLoose(track.title)
-                    && (mode.value === 'title' || mbtbLoose(candidate.credit) === mbtbLoose(track.credit))) || null;
-            }
-            if (!other) return;
+        const same = (a, b) => mbtbLoose(a.title) === mbtbLoose(b.title);
+        const take = (track, other, how) => {
             used.add(other);
-            pairs.set(track.track, { ours: track, theirs: other });
+            pairs.set(track.track, { ours: track, theirs: other, how });
+        };
+        ours.forEach((track, i) => { if (theirs[i] && same(track, theirs[i])) take(track, theirs[i], 'by same titles'); });
+        for (const track of ours) {
+            const other = !pairs.has(track.track) && theirs.find(candidate => !used.has(candidate) && same(track, candidate));
+            if (other) take(track, other, 'by same titles');
+        }
+        ours.forEach((track, i) => {
+            const other = theirs[i];
+            if (!pairs.has(track.track) && other && !used.has(other) && Math.abs(track.length - other.length) <= 4000) {
+                take(track, other, 'in track order');
+            }
         });
-        offset.disabled = mode.value !== 'order';
-        stopRows = mbtbEachTrackRow(({ track, cell }) => {
+        stopRows = mbtbEachTrackRow(({ track, link }) => {
             const entry = pairs.get(track);
-            if (entry) cell.append(widget(entry));
+            if (entry) (link.closest('span.mp, span.name-variation') || link).after(widget(entry));
         });
-        mbtbWord(mergeAll, `Merge ${[...pairs.values()].filter(entry => entry.ours.recording !== entry.theirs.recording).length}`);
+        count();
+    }
+
+    // Lengths this far apart are merged only when the track is ticked.
+    const far = ({ ours, theirs }) => Math.abs(ours.length - theirs.length) > 15000;
+
+    // The pairs to merge: all that differ, or only the ticked ones.
+    const chosen = () => {
+        const ticked = new Set(mbtbTicks.ticked());
+        return [...pairs.values()].filter(entry => !entry.done && !entry.queued && entry.ours.recording !== entry.theirs.recording
+            && (ticked.size ? ticked.has(entry.ours.recording) : !far(entry)));
+    };
+    function count() {
+        const total = chosen().length;
+        delete mergeAll.dataset.armed;
+        mbtbWord(mergeAll, total ? `Merge ${total}` : 'Merge');
+        mergeAll.disabled = !total;
     }
 
     function widget(entry) {
@@ -24997,38 +25109,33 @@ const mbtbTicks = (() => {
         const link = mbtbEl('a', { href: `/recording/${theirs.recording}`, title: theirs.credit }, `${where}. ${theirs.title}`);
         const delta = Math.abs((ours.length ?? NaN) - (theirs.length ?? NaN)) / 1000;
         const length = mbtbEl('span', { className: delta > 15 ? 'mbtb-far' : '',
-            title: Number.isFinite(delta) ? `${delta.toFixed(1)} s apart` : 'length unknown' }, ` (${mbtbClock(theirs.length)})`);
-        if (ours.recording === theirs.recording) {
-            span.append('= ', link, ' (same recording)');
-            span.classList.add('mbtb-done');
-            return span;
-        }
-        entry.keep = mbtbEl('select', { title: 'Which recording stays' },
-            mbtbEl('option', { value: 'oldest' }, 'keep older'),
-            mbtbEl('option', { value: 'ours' }, 'keep ours'),
-            mbtbEl('option', { value: 'theirs' }, 'keep theirs'));
-        entry.button = mbtbUi.button('Merge', () => enqueue(entry));
+            title: !Number.isFinite(delta) ? 'length unknown' : delta > 15 ? `${delta.toFixed(1)} s apart: tick the track to merge it anyway` : `${delta.toFixed(1)} s apart` },
+            ` ${mbtbClock(theirs.length)}`);
         entry.state = mbtbEl('span');
-        span.append('↔ ', link, length, entry.keep, entry.button, entry.state);
+        if (ours.recording === theirs.recording) {
+            span.append('= same recording');
+            span.classList.add('mbtb-done');
+        } else span.append('↔ ', link, length, entry.state);
         return span;
     }
 
-    function enqueue(entry) {
-        if (!note.value.trim()) {
-            tool.open();
-            note.focus();
-            tool.setStatus('Write an edit note first: merges cannot be undone.', 'warn');
+    // Merges cannot be undone: the first click asks, the second merges.
+    function runAll() {
+        const entries = chosen();
+        if (!entries.length) return;
+        if (!mergeAll.dataset.armed) {
+            mergeAll.dataset.armed = '1';
+            mbtbWord(mergeAll, `Sure? Merge ${entries.length}`);
+            setTimeout(() => { if (mergeAll.dataset.armed) count(); }, 4000);
             return;
         }
-        if (entry.queued || entry.done) return;
-        entry.queued = true;
-        entry.button.disabled = true;
-        entry.state.textContent = ' queued';
-        queue.push(entry);
+        for (const entry of entries) {
+            entry.queued = true;
+            entry.state.textContent = ' queued';
+            queue.push(entry);
+        }
+        count();
         next();
-    }
-    function runAll() {
-        for (const entry of pairs.values()) if (entry.button && !entry.done) enqueue(entry);
     }
 
     async function next() {
@@ -25043,8 +25150,8 @@ const mbtbTicks = (() => {
             entry.span.classList.add('mbtb-done');
         } catch (error) {
             entry.queued = false;
-            entry.button.disabled = false;
             entry.state.textContent = ` not merged: ${error.message}`;
+            count();
         }
         const left = queue.length;
         tool.setStatus(left ? `${left} merge(s) queued` : 'Merges done.', left ? '' : 'ok');
@@ -25052,9 +25159,9 @@ const mbtbTicks = (() => {
         next();
     }
 
-    async function merge({ ours, theirs, keep }) {
+    async function merge({ ours, theirs, how }) {
         const [ourId, theirId] = await Promise.all([mbtbRowId(ours.recording), mbtbRowId(theirs.recording)]);
-        const keepOurs = keep.value === 'ours' || (keep.value === 'oldest' && ourId < theirId);
+        const keepOurs = ourId < theirId; // the older recording stays
         const [target, source] = keepOurs ? [ours, theirs] : [theirs, ours];
         const [targetId, sourceId] = keepOurs ? [ourId, theirId] : [theirId, ourId];
         const [targetRelease, sourceRelease] = keepOurs ? [local, remote] : [remote, local];
@@ -25070,13 +25177,13 @@ const mbtbTicks = (() => {
         if (local['release-group']?.id && local['release-group'].id === remote['release-group']?.id) {
             lines.push(`Same release group: ${location.origin}/release-group/${local['release-group'].id}`);
         }
-        const what = `Merged recordings matched ${mode.selectedOptions[0].title} between two releases:\n${lines.join('\n')}`;
+        const what = `Merged recordings matched ${how} between two releases:\n${lines.join('\n')}`;
         // The site's merge: queue both, then submit its merge form for them.
         const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
         const queued = new URLSearchParams([['add-to-merge', targetId], ['add-to-merge', sourceId]]);
         await fetch('/recording/merge_queue', { method: 'POST', credentials: 'same-origin', headers, body: queued });
         const body = new URLSearchParams([['merge.merging.0', targetId], ['merge.merging.1', sourceId],
-            ['merge.target', targetId], ['merge.edit_note', mbtbNote(note.value, what, MBTB_SCRIPT_URL)]]);
+            ['merge.target', targetId], ['merge.edit_note', mbtbNote('', what, MBTB_SCRIPT_URL)]]);
         const response = await fetch('/recording/merge', { method: 'POST', credentials: 'same-origin', headers, body });
         if (/\/merge(?:_queue)?\/?$/.test(new URL(response.url).pathname)) {
             const html = await response.text();
@@ -25089,8 +25196,8 @@ const mbtbTicks = (() => {
     // Every recording of a release group, alike titles together.
     function releaseGroupList(rg) {
         const view = mbtbEl('div', { hidden: true });
-        const listTool = mbtbUi.tool({ label: 'All recordings', order: 20,
-            title: 'Every recording on this release group\'s releases, to find the ones to merge; click again for the releases',
+        const listTool = mbtbUi.tool({ label: 'List recordings', order: 20,
+            title: 'List every song (recording) on these releases, to find duplicates to merge',
             onClick: () => {
                 const releases = document.querySelector('#content table.tbl.mergeable-table')?.closest('form');
                 if (!releases) return;
@@ -25099,6 +25206,7 @@ const mbtbTicks = (() => {
                 view.hidden = !show;
                 releases.classList.toggle('mbtb-hidden', show);
                 listTool.item.classList.toggle('sel', show);
+                listTool.setLabel(show ? 'List releases' : 'List recordings');
                 if (show && !view.childElementCount) build().catch(error => listTool.setStatus(error.message, 'bad'));
             } });
         async function build() {
@@ -25394,7 +25502,7 @@ const mbtbTicks = (() => {
                 continue;
             }
             const cell = field === 'i' ? pair.isrc : pair.acoustid;
-            const boxes = [...cell.querySelectorAll('input')];
+            const added = [...cell.querySelectorAll('.mbtb-isrc-new')];
             cell.replaceChildren();
             if (field === 'i') {
                 values.forEach((isrc, n) => cell.append(n ? mbtbEl('br') : '', mbtbEl('a', { href: `/isrc/${isrc}` }, isrc)));
@@ -25405,7 +25513,7 @@ const mbtbTicks = (() => {
                         title: `All ${values.length} AcoustIDs` }, `+${values.length - 1}`));
                 }
             }
-            cell.append(...boxes);
+            cell.append(...added);
         }
     }
     let releaseIsrcs = null; // one request per page view at most
