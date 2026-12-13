@@ -425,3 +425,12 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - ISRC field and button sit on the "Tracklist" line; button says how many; "green = not sent yet"; sent ones stop being green.
 - NOT RUN: a real submission, the after-submit display, real Tampermonkey.
 - Merge page: every merge type gets the "Same ...: links" note; an early submit waits for the data. NOT RUN: a real merge; place, series, event, area, instrument merge pages.
+
+## 2026-12-13 - v1.0.212 mass merge duplicate check - Under construction ⚠️
+- Before sending each pair, mass merge looks for an open merge edit of the two and skips it with a link.
+- NOT RUN: a real merge; the site merge pages have no such check.
+
+## 2026-12-13 - v1.0.213 duplicate check on every edit - Under construction ⚠️
+- USER RULE: the duplicate edit check covers every edit.
+- Release editor keeps its dialog; ToolBox tools (disambiguation, video, mixed letters, ISRCs, track lengths, alias, mass merge) skip what is already open; site forms (edit, add alias, annotation, remove, relationships, merge) say "Already pending: edit #..." beside the button, a second press sends.
+- Checked with nothing sent: merge page, artist edit, release relationship editor (simulated staged row), edit preview comparison. NOT RUN: a real submit, add-alias/annotation/remove forms, cover art, entity edit-page relationship changes.

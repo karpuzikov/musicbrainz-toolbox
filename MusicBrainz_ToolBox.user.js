@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.211
+// @version      1.0.213
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -391,19 +391,238 @@ const mbtbUi = (() => {
     return { tool, line, button, buttons, formRow, check, editNote, addStyle };
 })();
 
+
+// Duplicate check for every edit: is it already waiting in the open edits?
+// (The release editor has its own, fuller dialog further down.)
+function normalizeText(value) {
+    return String(value ?? '')
+        .normalize('NFKC')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function getDirectRows(table) {
+    const rows = [];
+    for (const child of table?.children || []) {
+        const tag = child.tagName?.toUpperCase();
+        if (tag === 'TR') {
+            rows.push(child);
+        } else if (tag === 'TBODY' || tag === 'THEAD' || tag === 'TFOOT') {
+            for (const row of child.children || []) {
+                if (row.tagName?.toUpperCase() === 'TR') rows.push(row);
+            }
+        }
+    }
+    return rows;
+}
+
+function rowText(row) {
+    const clone = row.cloneNode(true);
+    clone.querySelectorAll('script, style, noscript').forEach(node => node.remove());
+    return normalizeText(clone.textContent);
+}
+
+function fingerprintFromRoot(root) {
+    const table = root?.matches?.('table.details')
+        ? root
+        : root?.querySelector?.('table.details');
+    if (!table) return null;
+
+    const classKey = [...table.classList].sort().join(' ');
+    const rows = getDirectRows(table).map(rowText).filter(Boolean);
+    return rows.length ? {classKey, rows} : null;
+}
+
+function fingerprintFromHtml(html) {
+    if (!html) return null;
+    const doc = new DOMParser().parseFromString(String(html), 'text/html');
+    return fingerprintFromRoot(doc.body);
+}
+
+function arraysEqual(a, b) {
+    return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function fingerprintsEqual(proposed, open) {
+    if (!proposed || !open) return false;
+    if (proposed.classKey !== open.classKey) return false;
+
+    if (arraysEqual(proposed.rows, open.rows)) return true;
+
+    // Several MusicBrainz preview components intentionally hide only the
+    // entity-context row (usually "Release:") while the open-edit view
+    // includes it. Allow exactly that one leading-row difference, but no
+    // other superset/subset matching.
+    return (
+        open.rows.length === proposed.rows.length + 1 &&
+        arraysEqual(proposed.rows, open.rows.slice(1))
+    );
+}
+// No answer (network, 429, 5xx): ask again every second.
+async function mbtbAnswer(url, options = {}) {
+    for (;;) {
+        const response = await fetch(url, { credentials: 'same-origin', ...options }).catch(() => null);
+        if (response && response.status !== 429 && response.status < 500) return response;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+// The open edits of an entity ("recording/<gid>").
+async function mbtbOpenEdits(entity) {
+    const path = `/${entity}/open_edits`, edits = [];
+    for (let page = 1, last = 1; page <= last; page++) {
+        const response = await mbtbAnswer(`${path}?page=${page}`);
+        if (!response.ok) break;
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        for (const link of doc.querySelectorAll('a[href*="page="]')) {
+            const url = new URL(link.getAttribute('href'), location.origin);
+            if (url.pathname === path) last = Math.max(last, Number(url.searchParams.get('page')) || 1);
+        }
+        for (const block of doc.querySelectorAll('.edit-list')) {
+            const details = block.querySelector('.edit-details');
+            const id = block.querySelector('h2 a[href*="/edit/"]')?.getAttribute('href').match(/\d+/)?.[0];
+            if (!id || !details) continue;
+            const links = [...details.querySelectorAll('a[href]')].map(a => a.getAttribute('href'));
+            edits.push({ id, kind: block.querySelector('.edit-header')?.className || '', links,
+                text: normalizeText(`${details.textContent} ${links.join(' ')}`).toLowerCase(),
+                print: fingerprintFromRoot(details) });
+        }
+    }
+    return edits;
+}
+// The open edit that already has all of these values.
+async function mbtbPending(entity, values) {
+    const wanted = values.map(value => normalizeText(value).toLowerCase()).filter(Boolean);
+    if (!wanted.length) return null;
+    return (await mbtbOpenEdits(entity)).find(edit => wanted.every(value => edit.text.includes(value)))?.id || null;
+}
+// For edits sent through the edit API: per edit, the open edit that is the
+// same (compared by the site's own preview), or null.
+async function mbtbPendingEdits(edits) {
+    const response = await mbtbAnswer('/ws/js/edit/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ edits, makeVotable: false }),
+    });
+    const previews = response.ok ? (await response.json()).previews || [] : [];
+    const open = new Map(), found = [];
+    for (const [i, edit] of edits.entries()) {
+        const print = fingerprintFromHtml(previews[i]?.preview);
+        const gid = edit.to_edit;
+        if (!print || !gid) { found.push(null); continue; }
+        if (!open.has(gid)) open.set(gid, await mbtbOpenEdits(`recording/${gid}`));
+        found.push(open.get(gid).find(other => fingerprintsEqual(print, other.print))?.id || null);
+    }
+    return found;
+}
+
+// The site's own forms (edit, alias, annotation, remove, relationships, merge):
+// a submit waits for a look at the open edits; when the change is there
+// already it says so beside the button, and a second press sends it anyway.
+if (MBTB_ON_MB) (() => {
+    const page = location.pathname.match(/^\/([a-z-]+)\/([0-9a-f-]{36})\/([a-z_-]+)/);
+    const merge = location.pathname.match(/^\/([a-z-]+)\/merge\/?$/)?.[1];
+    if (!merge && (!page || (page[1] === 'release' && page[3] === 'edit'))) return;
+    const fields = form => [...form.querySelectorAll('input, select, textarea')].filter(field =>
+        !['hidden', 'checkbox', 'radio', 'submit', 'button', 'password'].includes(field.type)
+        && !/edit.?note/i.test(`${field.name} ${field.className} ${field.closest('fieldset, div')?.className || ''}`));
+    const valueOf = field => (field.tagName === 'SELECT' ? field.selectedOptions[0]?.textContent : field.value)?.trim() || '';
+    // What the forms held before the first touch.
+    let before = null;
+    const remember = () => {
+        before ||= new Set([...document.querySelectorAll('#content form, #page form')].flatMap(form => fields(form).map(valueOf)));
+    };
+    ['pointerdown', 'keydown'].forEach(type => window.addEventListener(type, remember, true));
+    const gidIn = link => link?.getAttribute('href').match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/)?.[0];
+
+    async function duplicates(form) {
+        if (merge) { // an open merge joining at least two of these
+            const gids = [...form.querySelectorAll(`table.tbl tbody a[href^="/${merge}/"]`)].map(gidIn);
+            for (const gid of gids) {
+                const found = (await mbtbOpenEdits(`${merge}/${gid}`)).filter(edit => /\bmerge-/.test(edit.kind)
+                    && gids.filter(other => edit.links.some(link => link.includes(other))).length > 1);
+                if (found.length) return found.map(edit => edit.id);
+            }
+            return [];
+        }
+        const [, type, gid, action] = page;
+        const scope = relationships ? document : form;
+        if (scope.querySelector('.rel-add, .rel-edit, .rel-remove')) {
+            const found = [], open = new Map();
+            for (const item of scope.querySelectorAll('.rel-add, .rel-edit, .rel-remove')) {
+                const target = gidIn(item.querySelector('a[href*="-"]'));
+                const own = gidIn(item.closest('tr')?.querySelector('a[href^="/recording/"], a[href^="/work/"]'));
+                const entity = own && own !== target ? `recording/${own}` : `${type}/${gid}`;
+                if (!target) continue;
+                if (!open.has(entity)) open.set(entity, await mbtbOpenEdits(entity));
+                const hit = open.get(entity).find(edit => /relationship/.test(edit.kind)
+                    && edit.links.some(link => link.includes(target)));
+                if (hit) found.push(hit.id);
+            }
+            return [...new Set(found)];
+        }
+        if (/remove|delete/.test(location.pathname)) {
+            return (await mbtbOpenEdits(`${type}/${gid}`)).filter(edit => /remove|delete/.test(edit.kind)).map(edit => edit.id);
+        }
+        const changed = fields(form).map(valueOf).filter(value => value && !before?.has(value));
+        if (!changed.some(value => value.length > 2)) return [];
+        const id = await mbtbPending(`${type}/${gid}`, changed);
+        return id ? [id] : [];
+    }
+
+    const passed = new WeakSet();
+    // The release relationship editor sends by script, from a form without "post".
+    const relationships = page?.[1] === 'release' && page[3] === 'edit-relationships';
+    window.addEventListener('submit', event => {
+        const form = event.target, button = event.submitter;
+        if ((form.method !== 'post' && !relationships) || !form.closest('#content, #page') || passed.has(form)) return;
+        if (button?.classList.contains('negative') || /merge_queue|\/(tags|ratings?)\b/.test(form.action)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        remember();
+        let note = form.querySelector('.mbtb-pending');
+        if (!note) {
+            note = mbtbEl('span', { className: 'mbtb-pending', style: 'margin-left:.5em' });
+            (button || form.lastElementChild || form).after(note);
+        }
+        if (note.dataset.busy) return;
+        note.dataset.busy = '1';
+        note.textContent = 'Checking open edits…';
+        const send = () => {
+            passed.add(form);
+            form.requestSubmit(button?.isConnected ? button : undefined);
+            setTimeout(() => passed.delete(form), 0);
+        };
+        duplicates(form).catch(error => { console.warn('[MusicBrainz ToolBox] duplicate check', error); return []; })
+            .then(found => {
+                delete note.dataset.busy;
+                note.textContent = '';
+                if (!found.length) { note.remove(); send(); return; }
+                passed.add(form); // the next press sends it
+                note.style.color = '#c00';
+                note.append('Already pending: ', ...found.flatMap(id => [mbtbEl('a', { href: `/edit/${id}`, target: '_blank' }, `edit #${id}`), ' ']),
+                    '(press again to send anyway)');
+            });
+    }, true);
+})();
+
 // Edits through the site's own edit API (as its release editor does): many
 // edits in one request, one edit note. Throws with the site's own message.
 async function mbtbCreateEdits(edits, note, votable = false) {
+    const pending = await mbtbPendingEdits(edits);
+    const fresh = edits.filter((edit, i) => !pending[i]);
+    if (!fresh.length) {
+        throw new Error(`already pending (edit ${[...new Set(pending)].map(id => `#${id}`).join(', ')}), not sent`);
+    }
     const response = await fetch('/ws/js/edit/create', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify({ edits, editNote: note, makeVotable: Boolean(votable) }),
+        body: JSON.stringify({ edits: fresh, editNote: note, makeVotable: Boolean(votable) }),
     });
     const text = await response.text();
     let data = null;
     try { data = JSON.parse(text); } catch { /* not JSON */ }
     if (!response.ok) throw new Error(data?.error?.message || data?.error || `MusicBrainz ${response.status}`);
-    return data;
+    return { ...data, skipped: edits.length - fresh.length };
 }
 // Row ID ("#12345") of an entity, from its MBID.
 const __mbtbRowIds = new Map();
@@ -4049,72 +4268,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             button.dataset.mbDuplicateCheckerBusy = busy ? '1' : '0';
             button.setAttribute('aria-busy', busy ? 'true' : 'false');
             button.style.cursor = busy ? 'progress' : '';
-        }
-    
-        function normalizeText(value) {
-            return String(value ?? '')
-                .normalize('NFKC')
-                .replace(/[\u200B-\u200D\uFEFF]/g, '')
-                .replace(/\s+/g, ' ')
-                .trim();
-        }
-    
-        function getDirectRows(table) {
-            const rows = [];
-            for (const child of table?.children || []) {
-                const tag = child.tagName?.toUpperCase();
-                if (tag === 'TR') {
-                    rows.push(child);
-                } else if (tag === 'TBODY' || tag === 'THEAD' || tag === 'TFOOT') {
-                    for (const row of child.children || []) {
-                        if (row.tagName?.toUpperCase() === 'TR') rows.push(row);
-                    }
-                }
-            }
-            return rows;
-        }
-    
-        function rowText(row) {
-            const clone = row.cloneNode(true);
-            clone.querySelectorAll('script, style, noscript').forEach(node => node.remove());
-            return normalizeText(clone.textContent);
-        }
-    
-        function fingerprintFromRoot(root) {
-            const table = root?.matches?.('table.details')
-                ? root
-                : root?.querySelector?.('table.details');
-            if (!table) return null;
-    
-            const classKey = [...table.classList].sort().join(' ');
-            const rows = getDirectRows(table).map(rowText).filter(Boolean);
-            return rows.length ? {classKey, rows} : null;
-        }
-    
-        function fingerprintFromHtml(html) {
-            if (!html) return null;
-            const doc = new DOMParser().parseFromString(String(html), 'text/html');
-            return fingerprintFromRoot(doc.body);
-        }
-    
-        function arraysEqual(a, b) {
-            return a.length === b.length && a.every((value, index) => value === b[index]);
-        }
-    
-        function fingerprintsEqual(proposed, open) {
-            if (!proposed || !open) return false;
-            if (proposed.classKey !== open.classKey) return false;
-    
-            if (arraysEqual(proposed.rows, open.rows)) return true;
-    
-            // Several MusicBrainz preview components intentionally hide only the
-            // entity-context row (usually "Release:") while the open-edit view
-            // includes it. Allow exactly that one leading-row difference, but no
-            // other superset/subset matching.
-            return (
-                open.rows.length === proposed.rows.length + 1 &&
-                arraysEqual(proposed.rows, open.rows.slice(1))
-            );
         }
     
         function existingPreviewMap(ed) {
@@ -15277,6 +15430,8 @@ ${ourBlock}` : ourBlock;
     p.delete("edit-alias.primary_for_locale");
     if (note) p.set("edit-alias.edit_note", note);
     log.info(`+ alias: submitting "${name}" as an alias of ${url.split("/artist/")[1].split("/")[0]} in the background (no type)`);
+    const artist = url.match(/artist\/[0-9a-f-]{36}/)?.[0];
+    if (artist && await mbtbPending(artist, [name])) return url.replace(/\/add-alias.*$/, "/aliases");
     const res = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: p.toString() });
     if (!res.ok) throw new Error(`add-alias submit HTTP ${res.status}`);
     if (!/\/add-alias\b/.test(res.url)) return res.url;
@@ -24802,9 +24957,9 @@ const mbtbMixed = (() => {
         if (!rows.length) return;
         button.disabled = true;
         tool.setStatus('Submitting...');
-        await mbtbCreateEdits(rows.map(({ id, title }) => ({ edit_type: 72, to_edit: id, name: mbtbMixed.fix(title) })),
+        const { skipped } = await mbtbCreateEdits(rows.map(({ id, title }) => ({ edit_type: 72, to_edit: id, name: mbtbMixed.fix(title) })),
             fixedNote('').replace(WHAT, `${WHAT}:\n${rows.map(({ title }) => `${title} → ${mbtbMixed.fix(title)}`).join('\n')}`));
-        tool.setStatus(`${rows.length} submitted`, 'ok');
+        tool.setStatus(`${rows.length - skipped} submitted` + (skipped ? `, ${skipped} already pending` : ''), 'ok');
     }
 })();
 
@@ -25218,10 +25373,16 @@ const mbtbTicks = (() => {
         const note = mbtbNote(query.get('edit-note') || '', 'Added: the ISRCs', SCRIPT);
         let done = 0;
         const failed = [];
+        let pending = 0;
         for (const [gid, entry] of plan) {
-            isrcTool.setStatus(`${done + failed.length + 1}/${plan.length}`);
+            isrcTool.setStatus(`${done + failed.length + pending + 1}/${plan.length}`);
             try {
-                await addIsrcs(gid, entry.isrcs, note);
+                const isrcs = [];
+                for (const isrc of entry.isrcs) {
+                    if (!await mbtbPending(`recording/${gid}`, [isrc])) isrcs.push(isrc);
+                }
+                if (!isrcs.length) { pending++; continue; }
+                await addIsrcs(gid, isrcs, note);
                 tracks.filter(track => track.gid === gid).forEach(track => track.isrcs.push(...entry.isrcs));
                 done++;
             } catch (error) {
@@ -25229,7 +25390,8 @@ const mbtbTicks = (() => {
             }
         }
         refresh(); // sent ones stop being green
-        isrcTool.setStatus(`${done} of ${done + failed.length} recordings updated`
+        isrcTool.setStatus(`${done} of ${done + failed.length + pending} recordings updated`
+            + (pending ? `; ${pending} already pending` : '')
             + (failed.length ? `; not sent: ${failed.join('; ')}` : ''), failed.length ? 'bad' : 'ok');
         field.disabled = false;
         busy = false;
@@ -25273,11 +25435,11 @@ const mbtbTicks = (() => {
         if (!gids.length) return;
         submit.disabled = true;
         tool.setStatus('…');
-        await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, video: true })),
+        const { skipped } = await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, video: true })),
             mbtbNote('', `Marked: ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video`, MBTB_SCRIPT_URL));
         gids.forEach(gid => video.add(gid));
         update();
-        tool.setStatus(`${gids.length} submitted`, 'ok');
+        tool.setStatus(`${gids.length - skipped} submitted` + (skipped ? `, ${skipped} already pending` : ''), 'ok');
     }
 })();
 
@@ -25351,13 +25513,13 @@ const mbtbTicks = (() => {
         submit.disabled = true;
         tool.setStatus('Submitting...');
         const url = `${location.origin}/release/${MBTB_RELEASE_ID}`;
-        await mbtbCreateEdits([...edits].map(([gid, comment]) => ({ edit_type: 72, to_edit: gid, comment })),
+        const { skipped } = await mbtbCreateEdits([...edits].map(([gid, comment]) => ({ edit_type: 72, to_edit: gid, comment })),
             mbtbNote(note.value, `Changed: the disambiguation of ${edits.size} recording(s) of ${url}`, MBTB_SCRIPT_URL),
             votable.checked);
         edits.forEach((value, gid) => current.set(gid, value));
         mbtbRecCache.put(Object.fromEntries([...edits].map(([gid, value]) => [gid, [value]])), 'd');
         update();
-        tool.setStatus(`${edits.size} submitted`, 'ok');
+        tool.setStatus(`${edits.size - skipped} submitted` + (skipped ? `, ${skipped} already pending` : ''), 'ok');
     }
 })();
 
@@ -25625,7 +25787,7 @@ const mbtbTicks = (() => {
         entry.button.remove();
         entry.keep.disabled = true;
         entry.span.classList.add('mbtb-done');
-        entry.state.replaceChildren(' merged', typeof edit === 'string'
+        entry.state.replaceChildren(entry.already ? ' already open, not sent' : ' merged', typeof edit === 'string'
             ? mbtbEl('a', { href: `/edit/${edit}`, target: '_blank' }, ` edit ${edit}`) : '');
     }
 
@@ -25742,12 +25904,19 @@ const mbtbTicks = (() => {
     }
 
     // The open "Merge recordings" edit for these two, if there is one.
-    async function openMergeEdit(a, b) {
+    async function openMergeEdit(a, b, cancelled = () => false) {
         const query = [['recording', a], ['recording', b]].map(([field, id], i) =>
             `conditions.${i}.field=${field}&conditions.${i}.operator=%3D&conditions.${i}.name=${id}&conditions.${i}.args.0=${id}`).join('&');
-        const response = await fetch(`/search/edits?negation=0&combinator=and&${query}` +
+        const url = `/search/edits?negation=0&combinator=and&${query}` +
             '&conditions.2.field=type&conditions.2.operator=%3D&conditions.2.args=74' +
-            '&conditions.3.field=status&conditions.3.operator=%3D&conditions.3.args=1', { credentials: 'same-origin' });
+            '&conditions.3.field=status&conditions.3.operator=%3D&conditions.3.args=1';
+        let response;
+        for (;;) { // no answer: ask again every second
+            response = await fetch(url, { credentials: 'same-origin' }).catch(() => null);
+            if (response && response.status !== 429 && response.status < 500) break;
+            if (cancelled()) return null;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
         const html = await response.text();
         if (!html.includes('class="edit-list"')) return null;
         return html.match(/>Edit #(\d+)/)?.[1] || true;
@@ -25777,10 +25946,13 @@ const mbtbTicks = (() => {
         }
         if (entry.tries) lines.push(`Retry ${entry.tries} (${entry.failure}).`);
         const what = `Merged recordings matched ${how} between two releases:\n${lines.join('\n')}`;
-        // A merge already open (an answer lost on the way) is not sent twice.
-        if (entry.tries) {
-            const sent = await openMergeEdit(targetId, sourceId);
-            if (sent) return sent;
+        // A merge already open (yours, anyone's, or one whose answer was lost)
+        // is not sent again.
+        const open = await openMergeEdit(targetId, sourceId, () => entry.cancel);
+        if (entry.cancel) return false;
+        if (open) {
+            entry.already = !entry.tries;
+            return open;
         }
         // The site's merge: queue both, then submit its merge form for them.
         const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
@@ -26139,6 +26311,7 @@ const mbtbTicks = (() => {
         for (const medium of settable) {
             const link = sections[medium.index]?.map(row => row.querySelector(`a[href*="/cdtoc/${medium.disc}/set-durations"]`)).find(Boolean);
             if (!link) continue;
+            if (await mbtbPending(`release/${MBTB_RELEASE_ID}`, [medium.disc])) continue;
             const body = new URLSearchParams({ 'confirm.edit_note': mbtbNote('', `Matched by the disc ID ${medium.disc}\nChanged: the track lengths of medium ${medium.index + 1}`, MBTB_SCRIPT_URL) });
             const response = await fetch(link.getAttribute('href'), { method: 'POST', credentials: 'same-origin', body,
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
