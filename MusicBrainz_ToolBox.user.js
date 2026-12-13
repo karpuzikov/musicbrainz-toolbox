@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.226
+// @version      1.0.227
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27161,7 +27161,9 @@ const mbtbTicks = (() => {
         if (!cells.has(recording)) cells.set(recording, []);
         cells.get(recording).push(pair);
         for (const field of ['i', 'a']) {
-            const stale = field === 'i' && !mbtbRecCache.fresh(cache[recording], 'd');
+            // "No AcoustID yet" is not kept: they are often submitted just after
+            // the release is added, so an empty answer is asked for again.
+            const stale = field === 'i' ? !mbtbRecCache.fresh(cache[recording], 'd') : !cache[recording]?.a?.length;
             if (mbtbRecCache.fresh(cache[recording], field) && !stale) fill(recording, field, cache[recording][field]);
             else { (field === 'i' ? pair.isrc : pair.acoustid).textContent = '…'; pending[field].add(recording); }
         }

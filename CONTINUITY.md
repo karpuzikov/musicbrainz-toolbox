@@ -494,3 +494,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-13 - v1.0.226 cover art order with combined types - Under construction ⚠️
 - Order on Add cover art: Front, Front+Obi, Obi, Back+Obi, Back, Spine, Medium, Matrix/Runout, Booklet+Front, Booklet, Poster, Tray, others.
 - NOT RUN: real Tampermonkey, a real upload.
+
+## 2026-12-13 - v1.0.227 AcoustIDs column no longer stays empty - Under construction ⚠️
+- An empty AcoustID answer was cached for a week, so IDs submitted afterwards never showed. Empty answers are now asked for again.
+- NOT RUN: real Tampermonkey.
