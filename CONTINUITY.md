@@ -439,3 +439,10 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Recordings tab: "AcoustID" button. Asks once for an AcoustID application key, then a folder; fingerprints the audio files in the page (Apple Lossless decoded by the script, other formats by the browser) and links the recordings AcoustID returns. Unclear cases get numbered links.
 - Checked: fingerprints agree with Picard's fpcalc (0.01-0.06 % bit difference) on 9 ALAC files; release editor run with lookup answers built from real AcoustID data matched 4 of 9, nothing sent.
 - NOT RUN: a lookup with a real key, the native folder dialog, real Tampermonkey, Firefox, a submitted release.
+
+## 2026-12-13 - v1.0.215 move cover art, faster AcoustID - Under construction ⚠️
+- Cover art tab: tick images, paste the target release, press Move twice. Each original file is uploaded to the target (types, comment kept), then its removal is entered; a file the target already has is not uploaded again; a removal already open is not entered twice.
+- AcoustID fingerprinting runs in Web Workers (up to 6 at once): in a userscript sandbox the same loops were about 30 times slower.
+- Recordings tab: "(add a new recording)" stays on one line.
+- Checked with every write faked: moving 2 of 11 images; 9-file fingerprinting under a simulated sandbox (0.7 s).
+- NOT RUN: a real upload or removal, the "target already has this file" path, real Tampermonkey, Firefox.

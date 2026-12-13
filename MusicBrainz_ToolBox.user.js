@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.214
+// @version      1.0.215
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -7469,6 +7469,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             #track-recording-assignation input.mbtb-isrc-in { width: 10.5em !important; font: 11px monospace; }
             #track-recording-assignation .mbtb-isrc-cell { width: 1%; }
             #track-recording-assignation td.name bdi { white-space: nowrap; }
+            /* The recording cell too: "(add a new recording)" stays on one line. */
+            #track-recording-assignation td.name { white-space: nowrap; }
         `;
         document.head.appendChild(duplicateStyle);
     
@@ -8869,17 +8871,22 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             stop.hidden = false;
             let matched = 0, review = 0;
             try {
-                const prints = [];
-                for (const [i, file] of files.entries()) {
-                    if (stopRequested) break;
-                    status.textContent = `Reading file ${i + 1}/${files.length}`;
-                    await sleep(0);
-                    try {
-                        prints.push({ ...await mbtbFingerprint.of(file), name: file.name });
-                    } catch (error) {
-                        console.warn('[MusicBrainz ToolBox] unreadable audio file', file.name, error);
+                const read = [];
+                let next = 0, done = 0;
+                status.textContent = `Reading files 0/${files.length}`;
+                // Several at once, each in its own worker.
+                await Promise.all(Array.from({ length: Math.min(files.length, navigator.hardwareConcurrency || 4, 6) }, async () => {
+                    while (next < files.length && !stopRequested) {
+                        const i = next++;
+                        try {
+                            read[i] = { ...await mbtbFingerprint.of(files[i]), name: files[i].name };
+                        } catch (error) {
+                            console.warn('[MusicBrainz ToolBox] unreadable audio file', files[i].name, error);
+                        }
+                        status.textContent = `Reading files ${++done}/${files.length}`;
                     }
-                }
+                }));
+                const prints = read.filter(Boolean);
                 const perRow = stopRequested ? [] : filesForRows(rows, prints);
                 for (const [i, row] of rows.entries()) {
                     if (stopRequested) break;
@@ -24838,7 +24845,12 @@ const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/
 // Lossless is decoded here (after Apple's ALAC reference decoder, Apache 2.0);
 // everything else by the browser. The fingerprint is Chromaprint's default
 // algorithm (after acoustid/chromaprint, MIT).
+// All the arithmetic runs in a Web Worker built from engine()'s own source:
+// inside the userscript manager's sandbox the same loops are some 30 times
+// slower, and a worker leaves the page usable and the other cores free for
+// more files.
 const mbtbFingerprint = (() => {
+function engine() {
     const RATE = 11025, SECONDS = 120;
 
     // ---- Apple Lossless in an MP4 file: { rate, length, channels: [Float32Array] } or null.
@@ -25180,19 +25192,40 @@ const mbtbFingerprint = (() => {
             .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
+    onmessage = ({ data }) => {
+        try {
+            const audio = data.channels ? data : alac(data.buffer, SECONDS + 1);
+            if (!audio) { postMessage({ other: true }); return; }
+            const prints = raw(downsample(audio.channels, audio.rate, SECONDS));
+            if (!prints.length) throw new Error('too short to fingerprint');
+            postMessage({ duration: Math.round(audio.length), fingerprint: encode(prints) });
+        } catch (error) {
+            postMessage({ error: error.message });
+        }
+    };
+}
     // The fingerprint of one audio file: { duration, fingerprint }.
     async function of(file) {
-        const buffer = await file.arrayBuffer();
-        let audio = alac(buffer, SECONDS + 1);
-        if (!audio) {
+        const source = URL.createObjectURL(new Blob([`(${engine})()`], { type: 'text/javascript' }));
+        const worker = new Worker(source);
+        const ask = (message, transfer) => new Promise((resolve, reject) => {
+            worker.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data));
+            worker.onerror = event => reject(new Error(event.message || 'the fingerprint worker did not start'));
+            worker.postMessage(message, transfer);
+        });
+        try {
+            const buffer = await file.arrayBuffer();
+            const result = await ask({ buffer }, [buffer]);
+            if (!result.other) return result;
+            // Not Apple Lossless: the browser decodes it (only possible here).
             const context = new OfflineAudioContext(1, 1, 44100);
-            const decoded = await context.decodeAudioData(buffer);
-            audio = { rate: decoded.sampleRate, length: decoded.duration,
-                channels: Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i)) };
+            const decoded = await context.decodeAudioData(await file.arrayBuffer());
+            return await ask({ rate: decoded.sampleRate, length: decoded.duration,
+                channels: Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i)) });
+        } finally {
+            worker.terminate();
+            URL.revokeObjectURL(source);
         }
-        const prints = raw(downsample(audio.channels, audio.rate, SECONDS));
-        if (!prints.length) throw new Error('too short to fingerprint');
-        return { duration: Math.round(audio.length), fingerprint: encode(prints) };
     }
     return { of };
 })();
@@ -27077,6 +27110,208 @@ const mbtbTicks = (() => {
         if (mbtbRecCache.fresh(cache[recording], 'd')) fill(recording, 'd', cache[recording].d);
         if (pending.i.size || pending.a.size) schedule();
     });
+})();
+
+// ---------------------------------------------------------------------------
+// Move cover art to another release, from a release's Cover art tab: tick
+// images, give the target release, press Move twice. Each image is uploaded to
+// the target (the original file, same types and comment) the way the site's
+// uploader does it, and only then is its removal from this release entered.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const source = /^\/release\/([0-9a-f-]{36})\/cover-art\/?$/i.exec(location.pathname)?.[1];
+    if (!source) return;
+    const releaseUrl = gid => `https://musicbrainz.org/release/${gid}`;
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const artId = box => /\/remove-cover-art\/(\d+)/.exec(box.querySelector('a[href*="/remove-cover-art/"]')?.getAttribute('href'))?.[1];
+    const boxes = () => [...document.querySelectorAll('.artwork-cont .buttons')].filter(artId);
+    const chosen = () => boxes().filter(box => box.querySelector('.mbtb-move-pick')?.checked);
+
+    // Internet Archive and Cover Art Archive requests; asked again while busy.
+    const archive = (url, responseType) => new Promise((resolve, reject) => {
+        const attempt = () => GM_xmlhttpRequest({ method: 'GET', url, responseType, timeout: 120000,
+            onload: response => {
+                if (response.status === 200) resolve(response.response);
+                else if (response.status === 404) resolve(null);
+                else if (response.status === 429 || response.status >= 500) setTimeout(attempt, 1000);
+                else reject(new Error(`${new URL(url).hostname} answered ${response.status}`));
+            },
+            onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+        attempt();
+    });
+    // { images: the release's cover art, sums: image id -> checksum of its file }.
+    async function artOf(gid) {
+        const [index, item] = await Promise.all([
+            archive(`https://coverartarchive.org/release/${gid}`, 'json'),
+            archive(`https://archive.org/metadata/mbid-${gid}`, 'json'),
+        ]);
+        const sums = new Map();
+        for (const file of item?.files || []) {
+            const id = file.source === 'original' && /-(\d+)\.\w+$/.exec(file.name)?.[1];
+            if (id) sums.set(id, file.md5);
+        }
+        return { images: index?.images || [], sums };
+    }
+    async function typeIds(gid) {
+        const html = await (await mbtbAnswer(`/release/${gid}/add-cover-art`)).text();
+        const list = /cover_art_types_json\s*=\s*(\[.*?\]);/s.exec(html)?.[1];
+        if (!list) throw new Error('No “Add cover art” page for the target: are you logged in?');
+        return new Map(JSON.parse(list).map(type => [type.name, type.id]));
+    }
+
+    async function upload(target, image, types, position) {
+        const extension = image.image.split('.').pop().toLowerCase();
+        const mime = { jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', pdf: 'application/pdf' }[extension];
+        if (!mime) throw new Error(`unknown file type .${extension}`);
+        const file = await archive(image.image.replace(/^http:/, 'https:'), 'blob');
+        if (!file) throw new Error('the original file is not there');
+        const signed = await mbtbAnswer(`/ws/js/cover-art-upload/${target}?mime_type=${encodeURIComponent(mime)}`);
+        const postfields = await signed.json().catch(() => null);
+        if (!postfields?.action) throw new Error(postfields?.error?.message || postfields?.error || `upload refused (${signed.status})`);
+        const form = new FormData();
+        for (const [name, value] of Object.entries(postfields.formdata)) form.append(name, value);
+        form.append('file', file);
+        for (;;) {
+            const response = await fetch(postfields.action, { method: 'POST', body: form }).catch(() => null);
+            if (response?.ok) break;
+            if (response && response.status < 500 && response.status !== 429) throw new Error(`Internet Archive ${response.status}`);
+            await sleep(5000);
+        }
+        const edit = new FormData();
+        edit.append('add-cover-art.id', postfields.image_id);
+        edit.append('add-cover-art.nonce', postfields.nonce);
+        edit.append('add-cover-art.position', position);
+        edit.append('add-cover-art.mime_type', mime);
+        edit.append('add-cover-art.comment', image.comment || '');
+        edit.append('add-cover-art.edit_note',
+            mbtbNote('', `Moved from ${releaseUrl(source)}/cover-art (image ${image.id}).`, MBTB_SCRIPT_URL));
+        for (const name of image.types) {
+            if (types.has(name)) edit.append('add-cover-art.type_id', types.get(name));
+        }
+        const response = await mbtbAnswer(`/release/${target}/add-cover-art`,
+            { method: 'POST', headers: { Accept: 'application/json' }, body: edit });
+        if (response.ok) return;
+        // An answer lost on the way is asked again and refused: see if the edit is there.
+        const id = String(postfields.image_id);
+        if ((await mbtbOpenEdits(`release/${target}`)).some(open => open.text.includes(id))) return;
+        const problem = await response.json().catch(() => null);
+        const field = Object.values(problem?.field || {}).find(value => value.has_errors);
+        throw new Error(field?.errors?.[0] || `the add edit was refused (${response.status})`);
+    }
+
+    // True when entered now, false when an open edit already removes it.
+    async function remove(target, id) {
+        const open = await mbtbOpenEdits(`release/${source}`);
+        if (open.some(edit => /remove/i.test(edit.kind) && edit.links.some(link => link.includes(id)))) return false;
+        const response = await mbtbAnswer(`/release/${source}/remove-cover-art/${id}`, {
+            method: 'POST',
+            body: new URLSearchParams({ 'confirm.edit_note':
+                mbtbNote('', `Moved to ${releaseUrl(target)}/cover-art (image ${id}).`, MBTB_SCRIPT_URL) }),
+        });
+        if (!response.ok || !response.redirected) throw new Error('uploaded to the target, but the removal was not entered');
+        return true;
+    }
+
+    function mark(box, ok, text) {
+        box.querySelector('.mbtb-move-mark')?.remove();
+        box.append(mbtbEl('span', { className: 'mbtb-move-mark', title: text },
+            mbtbIconImg(ok ? 'tick' : 'warning', 12, text), ok ? '' : ` ${text}`));
+    }
+
+    async function run(target, selected, status) {
+        status.textContent = 'Reading both releases…';
+        const [from, to, types] = [await artOf(source), await artOf(target), await typeIds(target)];
+        let moved = 0, position = to.images.length;
+        for (const [i, box] of selected.entries()) {
+            const id = artId(box);
+            status.textContent = `Moving ${i + 1}/${selected.length}…`;
+            try {
+                const image = from.images.find(item => String(item.id) === id);
+                if (!image) throw new Error('not in the Cover Art Archive list yet');
+                const sum = from.sums.get(id);
+                const there = sum && to.images.some(item => to.sums.get(String(item.id)) === sum);
+                if (!there) await upload(target, image, types, ++position);
+                const entered = await remove(target, id);
+                box.querySelector('.mbtb-move-pick').checked = false;
+                mark(box, true, `${there ? 'The target already had this file' : 'Add edit entered'}; ${entered ? 'removal edit entered' : 'removal already pending'}`);
+                moved++;
+            } catch (error) {
+                console.warn('[MusicBrainz ToolBox] cover art not moved', id, error);
+                mark(box, false, error.message);
+            }
+        }
+        status.replaceChildren(`Moved ${moved}/${selected.length} to `,
+            mbtbEl('a', { href: `/release/${target}/cover-art` }, 'the target'), '.');
+    }
+
+    function build(heading) {
+        let armed = '', busy = false;
+        const input = mbtbEl('input', { type: 'text', placeholder: 'Target release URL or MBID' });
+        const all = mbtbEl('input', { type: 'checkbox', onchange: () => {
+            boxes().forEach(box => { const pick = box.querySelector('.mbtb-move-pick'); if (pick) pick.checked = all.checked; });
+            disarm();
+        } });
+        const status = mbtbEl('span', { className: 'mbtb-move-status', role: 'status' });
+        const button = mbtbIconButton('tick', 'Move', 'Move the ticked images: add them to the target, then remove them here', async () => {
+            if (busy) return;
+            const target = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.exec(input.value)?.[0].toLowerCase();
+            const selected = chosen();
+            if (!target) { status.textContent = 'Paste the target release first.'; input.focus(); return; }
+            if (target === source.toLowerCase()) { status.textContent = 'That is this release.'; return; }
+            if (!selected.length) { status.textContent = 'Tick the images to move.'; return; }
+            busy = true;
+            button.disabled = true;
+            try {
+                const want = `${target} ${selected.map(artId).join()}`;
+                if (armed !== want) {
+                    // First press: name the target; the second press moves.
+                    status.textContent = 'Looking up the target…';
+                    const release = await mbtbWs(`release/${target}?inc=artist-credits`);
+                    const by = (release['artist-credit'] || []).map(part => `${part.name}${part.joinphrase || ''}`).join('');
+                    armed = want;
+                    mbtbWord(button, `Move ${selected.length}?`);
+                    status.replaceChildren('to ', mbtbEl('a', { href: `/release/${target}`, target: '_blank' },
+                        `${release.title} by ${by}`), ' - press again');
+                    return;
+                }
+                disarm();
+                await run(target, selected, status);
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                busy = false;
+                button.disabled = false;
+            }
+        });
+        function disarm() {
+            armed = '';
+            mbtbWord(button, 'Move');
+        }
+        input.addEventListener('input', () => { disarm(); status.textContent = ''; });
+        heading.append(mbtbEl('span', { className: 'mbtb-move-art' },
+            mbtbEl('label', {}, all, ' All'), input, button, status));
+    }
+
+    function attach() {
+        const heading = [...document.querySelectorAll('#content h2')].find(h2 => h2.parentElement.querySelector('.artwork-cont'));
+        if (!heading || !boxes().length) return;
+        if (!document.getElementById('mbtb-move-art-style')) {
+            document.head.append(mbtbEl('style', { id: 'mbtb-move-art-style' }, `
+                .mbtb-move-art { margin-left: 1em; font-size: 12px; font-weight: normal; color: initial; vertical-align: middle; }
+                .mbtb-move-art > * { margin-right: .5em; vertical-align: middle; }
+                .mbtb-move-art input[type="text"] { width: 24em; }
+                .artwork-cont .buttons .mbtb-move-label { margin-left: .5em; white-space: nowrap; }
+                .mbtb-move-mark { margin-left: .5em; }`));
+        }
+        for (const box of boxes()) {
+            if (box.querySelector('.mbtb-move-pick')) continue;
+            box.append(mbtbEl('label', { className: 'mbtb-move-label' },
+                mbtbEl('input', { type: 'checkbox', className: 'mbtb-move-pick' }), ' Move'));
+        }
+        if (!heading.querySelector('.mbtb-move-art')) build(heading);
+    }
+    attach();
+    new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
 })();
 
 // ---------------------------------------------------------------------------
