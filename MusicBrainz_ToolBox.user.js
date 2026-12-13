@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.210
+// @version      1.0.211
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24320,13 +24320,17 @@ const mbtbTrackBar = (() => {
             .mbtb-form .mbtb-status { margin-left: .5em; }
             .mbtb-form .mbtb-status.mbtb-ok { color: #080; }
             .mbtb-form .mbtb-status.mbtb-bad { color: #c00; }
-            #sidebar a.mbtb-on { font-weight: bold; }`;
+            #sidebar a.mbtb-on { font-weight: bold; }
+            /* A short form shares the heading's line. */
+            h2 .mbtb-inline { display: inline-block; margin-left: 1em; font-size: 12px; font-weight: normal; color: initial; vertical-align: middle; }
+            .mbtb-inline :is(table, tbody, tr, td) { display: inline; }
+            .mbtb-inline input[type="text"] { width: 24em; margin-right: .5em; }`;
         document.head.append(style);
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape') tools.forEach(tool => tool.close());
         });
     }
-    return ({ label, title, order, onOpen, onClose }) => {
+    return ({ label, title, order, inline, onOpen, onClose }) => {
         const status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
         const panel = mbtbEl('div', { className: 'mbtb-form', hidden: true });
         let entry = null;
@@ -24364,7 +24368,15 @@ const mbtbTrackBar = (() => {
         if (heading) {
             addStyle();
             entry = mbtbUi.tool({ label, title, order, onClick: () => (panel.hidden ? api.open() : api.close()) });
-            heading.after(panel);
+            if (inline) panel.classList.add('mbtb-inline');
+            const place = () => {
+                const now = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
+                if (now) now[inline ? 'append' : 'after'](panel);
+            };
+            place();
+            // The site redraws the tracklist after loading, dropping what was added to it.
+            new MutationObserver(() => { if (!panel.isConnected) place(); })
+                .observe(document.querySelector('#content'), { childList: true, subtree: true });
             tools.push(api);
         }
         return api;
@@ -24901,7 +24913,11 @@ const mbtbTicks = (() => {
     }
     function changed() { users.forEach(user => user.onChange?.()); }
     function attach({ recording, cell }) {
-        if (boxes.has(recording)) return;
+        const old = boxes.get(recording);
+        if (old) { // a redrawn row gets its box back
+            if (!old.isConnected) { cell.prepend(old); old.closest('tr')?.classList.toggle('mbtb-ticked', old.checked); }
+            return;
+        }
         const box = mbtbEl('input', { type: 'checkbox', className: 'mbtb-tick', title: 'Tick (Shift+click: a range; drag: many)' });
         box.addEventListener('mousedown', event => {
             if (event.button || event.shiftKey) return;
@@ -24991,7 +25007,7 @@ const mbtbTicks = (() => {
         .map(a => a.href.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i)?.[1]).find(Boolean);
 
     const ticks = mbtbTicks.use({ onChange: () => tracks && assign() });
-    const isrcTool = mbtbTrackBar({ label: 'Submit ISRCs', order: 2,
+    const isrcTool = mbtbTrackBar({ label: 'Submit ISRCs', order: 2, inline: true,
         title: 'Add ISRCs to this release\'s recordings (from Deezer, or pasted)',
         onOpen: () => { ticks.open(); field.focus(); open().catch(error => isrcTool.setStatus(`ISRC import: ${error.message}`, 'bad')); },
         onClose: () => { hide(); mbtbTicks.setAll(false); ticks.close(); } });
@@ -25094,8 +25110,9 @@ const mbtbTicks = (() => {
             perRecording.set(track.gid, entry);
         });
         plan = [...perRecording];
-        isrcTool.setStatus([already && `${already} already there`, spare && `${spare} too many`].filter(Boolean).join(', '));
-        mbtbWord(submit, plan.length ? `Submit ${plan.length}` : 'Submit');
+        isrcTool.setStatus([plan.length && 'green = not sent yet', already && `${already} already there`,
+            spare && `${spare} too many`].filter(Boolean).join(', '));
+        mbtbWord(submit, plan.length ? `Submit ${plan.length} ISRC${plan.length > 1 ? 's' : ''}` : 'Submit');
         submit.disabled = !plan.length;
     }
     field.addEventListener('input', () => tracks && assign());
@@ -25205,12 +25222,15 @@ const mbtbTicks = (() => {
             isrcTool.setStatus(`${done + failed.length + 1}/${plan.length}`);
             try {
                 await addIsrcs(gid, entry.isrcs, note);
+                tracks.filter(track => track.gid === gid).forEach(track => track.isrcs.push(...entry.isrcs));
                 done++;
             } catch (error) {
                 failed.push(`${entry.title} (${error.message})`);
             }
         }
-        isrcTool.setStatus(`${done} submitted` + (failed.length ? `; not submitted: ${failed.join('; ')}` : ''), failed.length ? 'bad' : 'ok');
+        refresh(); // sent ones stop being green
+        isrcTool.setStatus(`${done} of ${done + failed.length} recordings updated`
+            + (failed.length ? `; not sent: ${failed.join('; ')}` : ''), failed.length ? 'bad' : 'ok');
         field.disabled = false;
         busy = false;
     });
@@ -25920,36 +25940,74 @@ const mbtbTicks = (() => {
         form.addEventListener('change', event => {
             if (event.target.name === 'merge.target') sessionStorage.setItem(`mbtb-merge-target:${location.pathname}`, '1');
         });
+        const named = [['name', d => d.name], ['type', d => d.type]];
         const SHARED = {
+            work: [['title', d => d.title], ['type', d => d.type], ['language', d => (d.languages || []).join(', ')],
+                ['ISWC', d => (d.iswcs || []).join(', ')]],
+            label: [...named, ['country', d => d.country], ['label code', d => d['label-code']], ['begin date', d => d['life-span']?.begin]],
+            place: [...named, ['area', d => d.area?.name], ['address', d => d.address]],
+            event: [...named, ['date', d => d['life-span']?.begin]],
+            series: named, area: named, instrument: named,
             release: [['barcode', d => d.barcode], ['title', d => d.title], ['date', d => d.date], ['country', d => d.country],
                 ['label', d => (d['label-info'] || []).map(l => `${l.label?.name || ''} ${l['catalog-number'] || ''}`.trim()).sort().join(', ')],
                 ['format', d => (d.media || []).map(m => `${m.format || ''}:${m['track-count']}`).join('+')]],
             'release-group': [['title', d => d.title], ['type', d => d['primary-type']], ['first release date', d => d['first-release-date']]],
             artist: [['name', d => d.name], ['type', d => d.type], ['country', d => d.country], ['begin date', d => d['life-span']?.begin]],
         }[type];
+        const links = () => rows.map(entry => `${location.origin}/${type}/${entry.gid}`).join(', ');
+        const andList = parts => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]);
+        // Recordings: the merge table itself shows everything they can share.
+        function recordingBasis() {
+            const column = name => {
+                const at = [...head.cells].findIndex(cell => cell.textContent.trim() === name);
+                return at < 0 ? [] : rows.map(entry => entry.row.cells[at]);
+            };
+            const sameText = name => {
+                const texts = column(name).map(cell => cell.textContent.trim());
+                return texts[0] && texts.every(text => text === texts[0]);
+            };
+            const isrcs = column('ISRCs').map(cell => cell.textContent.toUpperCase().match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || []);
+            const isrc = isrcs[0]?.find(code => isrcs.every(codes => codes.includes(code)));
+            const prints = column('AcoustIDs').map(cell => [...cell.querySelectorAll('a[href*="/track/"]')].map(a => a.href.split('/').pop()));
+            const print = prints[0]?.find(id => prints.every(ids => ids.includes(id)));
+            const lengths = column('Length').map(cell => cell.textContent.trim().split(':').reduce((sum, part) => sum * 60 + Number(part), 0));
+            const gap = Math.max(...lengths) - Math.min(...lengths);
+            const parts = [sameText('Name') && 'title', sameText('Artist') && 'artist', isrc && `ISRC ${isrc}`, print && `AcoustID https://acoustid.org/track/${print}`,
+                lengths.length && lengths.every(Boolean) && gap <= 4 && (gap ? 'length (within 4 s)' : 'length')].filter(Boolean);
+            return parts.length ? `Same ${andList(parts)}: ${links()}` : '';
+        }
         function mergeBasis() {
+            if (type === 'recording') return recordingBasis();
             const all = rows.map(entry => entry.data);
             if (!SHARED || all.some(d => !d)) return '';
             const same = SHARED.filter(([, get]) => { const first = get(all[0]); return first && all.every(d => get(d) === first); });
             if (!same.length) return '';
             const parts = same.map(([name, get]) => (name === 'barcode' ? `barcode ${get(all[0])}` : name));
-            const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
-            return `Same ${list}: ${rows.map(entry => `${location.origin}/${type}/${entry.gid}`).join(', ')}`;
+            return `Same ${andList(parts)}: ${links()}`;
         }
+        let loading = null, waited = false; // the entities' data, for the note
         form.addEventListener('submit', event => {
             const note = form.querySelector('textarea[name="merge.edit_note"]');
             const target = rows.find(entry => entry.radio.checked);
             if (!note || event.submitter?.classList.contains('negative')) return;
+            // Submitted before the data arrived: send once it has.
+            if (loading && !waited && rows.some(entry => !entry.data)) {
+                event.preventDefault();
+                waited = true;
+                loading.then(() => form.requestSubmit(event.submitter));
+                return;
+            }
             // The note says only why they are the same thing: what they share.
             const basis = mergeBasis();
             if (basis) note.value = mbtbNote(note.value, basis, MBTB_SCRIPT_URL);
         });
-        if (facts) {
-            (async () => {
+        if (SHARED) {
+            loading = (async () => {
                 for (const entry of rows) {
                     const inc = { artist: 'release-groups+works+recordings', release: 'release-groups+media+labels', 'release-group': 'releases' }[type];
-                    const data = await mbtbWs(`${type}/${entry.gid}?inc=${inc}`);
+                    const data = await mbtbWs(`${type}/${entry.gid}${inc ? `?inc=${inc}` : ''}`);
                     entry.data = data;
+                    if (!facts) continue;
                     const bits = type === 'artist'
                         ? [data.country, data.type, data['life-span']?.begin && `born/founded ${data['life-span'].begin}`,
                             `${data['release-groups']?.length ?? 0}${data['release-groups']?.length === 25 ? '+' : ''} release groups`,

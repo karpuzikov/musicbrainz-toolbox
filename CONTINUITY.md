@@ -419,3 +419,9 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Recording comment sits on the title line; Submit ISRCs, Scan wrong recordings and other tools work on /release/<id>/disc/<n>.
 - Sidebar 200px ("Born" on one line); link logos in one line unless the table is crowded.
 - Swept (with/without script) artist, release group, release, recording, work, label, area, place, event, series, cover art, disc IDs, open edits, artist edit, release editor. NOT RUN: account pages, search results, add release, relationship editor, user pages, real Tampermonkey.
+
+## 2026-12-12 - v1.0.211 Submit ISRCs panel - Under construction ⚠️
+- The site redraws the tracklist after loading and dropped the tool panels; they are now put back.
+- ISRC field and button sit on the "Tracklist" line; button says how many; "green = not sent yet"; sent ones stop being green.
+- NOT RUN: a real submission, the after-submit display, real Tampermonkey.
+- Merge page: every merge type gets the "Same ...: links" note; an early submit waits for the data. NOT RUN: a real merge; place, series, event, area, instrument merge pages.
