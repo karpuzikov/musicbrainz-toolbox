@@ -446,3 +446,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Recordings tab: "(add a new recording)" stays on one line.
 - Checked with every write faked: moving 2 of 11 images; 9-file fingerprinting under a simulated sandbox (0.7 s).
 - NOT RUN: a real upload or removal, the "target already has this file" path, real Tampermonkey, Firefox.
+
+## 2026-12-13 - v1.0.216 wrong-link marks as stripes - Under construction ⚠️
+- "Possibly wrong recording link" marks are a 4 px colored stripe on the cell, no longer a full fill (unreadable on a dark theme).
+- NOT RUN: the changed script itself; the look was previewed by restyling the page.

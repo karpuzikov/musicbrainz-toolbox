@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.215
+// @version      1.0.216
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22626,10 +22626,10 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                             marked.push([row.cells[1], titleColor(track.title, track.recording.title)]);
                         }
                         if (gap(track.length, track.recording.length) >= 8000) {
-                            marked.push([row.cells[row.cells.length - 1], 'rgba(255, 170, 0, 0.4)']);
+                            marked.push([row.cells[row.cells.length - 1], '#e8730c']);
                         }
                         for (const [cell, color] of marked) {
-                            cell.style.backgroundColor = color;
+                            cell.style.boxShadow = `inset 4px 0 0 ${color}`;
                             cell.title = `Possibly wrong recording link: “${track.recording.title}” ` +
                                 `(${Math.round((track.recording.length || 0) / 1000)} s)`;
                         }
@@ -22718,7 +22718,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     // Yellow when only the words in parentheses differ, red otherwise.
     const titleColor = (first, second) => {
         const bare = title => norm(String(title).replace(/[([][^)\]]*[)\]]/g, ''));
-        return bare(first) === bare(second) ? 'rgba(255, 235, 0, 0.45)' : 'rgba(255, 90, 90, 0.35)';
+        return bare(first) === bare(second) ? '#d4ac0d' : '#d9534f';
     };
     // Whole seconds, as the pages show them.
     const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
@@ -22743,11 +22743,12 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             const marked = [];
             if (!pseudo({ status }) && !titleFits(single, name.textContent, title)) marked.push([name, 'Track title differs from the recording', titleColor(name.textContent, title)]);
             if (gap(ms(time.textContent), length) >= 8000) {
-                marked.push([time, 'Length differs from the recording by 8 s or more', 'rgba(255, 170, 0, 0.4)']);
+                marked.push([time, 'Length differs from the recording by 8 s or more', '#e8730c']);
             }
-            // Red: wrong by name. Yellow: words in parentheses. Orange: by length.
+            // A stripe, not a fill, so it suits light and dark themes. Red: wrong by
+            // name. Yellow: words in parentheses. Orange: by length.
             for (const [cell, reason, color] of marked) {
-                cell.style.backgroundColor = color;
+                cell.style.boxShadow = `inset 4px 0 0 ${color}`;
                 cell.title = `Possibly wrong recording link: ${reason}`;
             }
         }
