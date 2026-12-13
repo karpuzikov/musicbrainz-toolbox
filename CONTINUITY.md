@@ -477,3 +477,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-13 - v1.0.222 Add cover art tab - Under construction ⚠️
 - The release tab says "Add cover art" only when the release has no images (before: also when none was marked Front).
 - NOT RUN: real Tampermonkey.
+
+## 2026-12-13 - v1.0.223 sort cover art by type - Under construction ⚠️
+- Add cover art: queued images are reordered when a type is ticked: Front, Obi, Back, Spine, Medium, Matrix/Runout, Booklet, Poster, Tray, others.
+- NOT RUN: real Tampermonkey, a real upload.

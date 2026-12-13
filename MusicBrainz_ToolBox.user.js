@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.222
+// @version      1.0.223
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23493,6 +23493,32 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     });
 })();
 
+
+// Add cover art: the queued images sort themselves by type whenever a type is
+// ticked or unticked: Front, Obi, Back, Spine, Medium, Matrix/Runout, Booklet,
+// Poster, Tray, then everything else. Equal ones keep their order.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/[0-9a-f-]{36}\/add-cover-art\/?$/i.test(location.pathname)) return;
+    // Type IDs, as on the page's checkboxes.
+    const ORDER = ['1', '5', '2', '6', '4', '15', '3', '11', '9'];
+    const rows = () => [...document.querySelectorAll('tbody[data-bind="foreach: files_to_upload"] > tr')];
+    const rank = row => Math.min(ORDER.length, ...[...row.querySelectorAll('ul.cover-art-type-checkboxes input:checked')]
+        .map(box => ORDER.indexOf(box.value)).filter(index => index >= 0));
+    function sort() {
+        // Moved with the page's own arrows, one step at a time.
+        for (let step = rows().length ** 2; step > 0; step--) {
+            const list = rows();
+            const i = list.findIndex((row, at) => at + 1 < list.length && rank(row) > rank(list[at + 1]));
+            const down = i >= 0 && list[i].querySelector('button.file-down');
+            if (!down) return;
+            down.click();
+        }
+    }
+    document.addEventListener('click', event => {
+        if (event.target.matches?.('ul.cover-art-type-checkboxes input')) setTimeout(sort, 0);
+    });
+})();
 
 // Tidal cover art without tidal.com: Enhanced Cover Art Uploads (ECAU) gets
 // Tidal covers from Tidal's own API, which is blocked in some countries, while
