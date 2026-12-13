@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.216
+// @version      1.0.219
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -7441,17 +7441,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 box-shadow: inset 4px 0 0 #7a0000 !important;
             }
 
-            #recordings tr.${UNLINKED_CLASS} > td {
-                background: #ffb300 !important;
-                color: #111 !important;
-                font-weight: 600;
-            }
-            #recordings tr.${UNLINKED_CLASS} > td a,
-            #recordings tr.${UNLINKED_CLASS} > td button {
-                color: #111 !important;
-            }
+            /* A stripe, not a fill: it suits light and dark themes. */
             #recordings tr.${UNLINKED_CLASS} > td:first-child {
-                box-shadow: inset 4px 0 0 #a85b00 !important;
+                box-shadow: inset 4px 0 0 #e8730c !important;
             }
     
             /* In the "Tracklist" heading itself: no floating box over the border. */
@@ -7465,7 +7457,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; margin-left: .5em; font-size: 11px; }
             #mb-safe-recording-matcher .mb-safe-token { width: 9em; margin-left: 4px; font-size: 11px; }
             .mbtb-match { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; font-size: 11px; white-space: nowrap; }
-            .mbtb-match a { padding: 0 3px; }
+            .mbtb-found { margin-left: .5em; font-size: 11px; font-weight: normal; white-space: nowrap; }
+            .mbtb-choice { display: block; margin: 2px 0; }
             #track-recording-assignation input.mbtb-isrc-in { width: 10.5em !important; font: 11px monospace; }
             #track-recording-assignation .mbtb-isrc-cell { width: 1%; }
             #track-recording-assignation td.name bdi { white-space: nowrap; }
@@ -8352,15 +8345,36 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         }
     
         // The outcome, beside the row's own Edit button.
+        // Words about a row, in the recording column's second line (beside the
+        // track's "by ..."). Picking a recording removes them.
+        function foundBox(row) {
+            const cell = row.nextElementSibling?.classList.contains('artist') && row.nextElementSibling.cells[1];
+            if (!cell) return null;
+            cell.querySelector('.mbtb-found')?.remove();
+            const box = mbtbEl('span', { className: 'mbtb-found' });
+            cell.append(box);
+            const index = [...document.querySelectorAll('#recordings tr.track')].indexOf(row);
+            const picked = releaseTrackModels()[index]?.recording?.subscribe?.(() => {
+                box.remove();
+                picked.dispose();
+            });
+            return box;
+        }
+        // Why a track was left alone: plain words, no warning sign to decode.
+        const showReason = (row, reason) => {
+            row.querySelector('.mbtb-match')?.remove();
+            foundBox(row)?.append(reason);
+        };
+
         function showResult(row, label, detail) {
             const cell = row.querySelector('td.buttons');
             if (!cell) return;
             cell.querySelector('.mbtb-match')?.remove();
-            const review = label === 'Review';
             cell.prepend(mbtbEl('span', { className: 'mbtb-match', title: `${label}: ${detail}` },
-                mbtbIconImg(review ? 'warning' : 'tick', 12, label), review ? 'review' : ''));
+                mbtbIconImg('tick', 12, label)));
         }
-        const clearResults = () => document.querySelectorAll('#recordings .mbtb-match').forEach(mark => mark.remove());
+        const clearResults = () => document.querySelectorAll('#recordings .mbtb-match, #recordings .mbtb-found')
+            .forEach(mark => mark.remove());
 
         function trackRowsUnchanged(rows) {
             const current = document.querySelectorAll('#recordings tr.track');
@@ -8512,7 +8526,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     if (stopRequested) break;
     
                     if (isrcs && !trackRowsUnchanged(allRows)) {
-                        status.textContent = `Stopped: The track order changed. ${matched} matched, ${review} need review.`;
+                        status.textContent = `Stopped: The track order changed. ${matched} matched, ${review} not matched.`;
                         break;
                     }
     
@@ -8531,7 +8545,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
                     if (requireLinked && !existing.id) {
                         review++;
-                        showResult(row, 'Review', `${display} - highlighted recording link is no longer present`);
+                        showReason(row, 'Highlighted recording link is no longer present');
                         continue;
                     }
     
@@ -8540,7 +8554,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     if (!isrc) {
                         if (!track.title || !track.artistIds.length || track.artistIds.some(id => !UUID.test(id)) || !track.credit) {
                             review++;
-                            showResult(row, 'Review', `${display} - missing title or artist ID`);
+                            showReason(row, 'Missing title or artist ID');
                             continue;
                         }
     
@@ -8552,7 +8566,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                             track.length = editor.trackLength;
                         } catch (error) {
                             review++;
-                            showResult(row, 'Review', `${display} - ${error.message}`);
+                            showReason(row, error.message);
                             continue;
                         }
                     }
@@ -8567,12 +8581,12 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         }
                     } catch (error) {
                         review++;
-                        showResult(row, 'Review', `${display} - ${error.message}`);
+                        showReason(row, error.message);
                         continue;
                     }
     
                     if (isrcs && !trackRowsUnchanged(allRows)) {
-                        status.textContent = `Stopped: The track order changed. ${matched} matched, ${review} need review.`;
+                        status.textContent = `Stopped: The track order changed. ${matched} matched, ${review} not matched.`;
                         break;
                     }
     
@@ -8586,7 +8600,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                             );
                         }
                         review++;
-                        showResult(row, 'Review', `${display} - ${chosen.reason}`);
+                        showReason(row, chosen.reason);
                         continue;
                     }
     
@@ -8628,7 +8642,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         );
                     } catch (error) {
                         review++;
-                        showResult(row, 'Review', `${display} - ${error.message}`);
+                        showReason(row, error.message);
                     }
                 }
     
@@ -8636,7 +8650,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     const unchangedText = allowLinked && unchanged
                         ? `, ${unchanged} already correct`
                         : '';
-                    status.textContent = `${stopRequested ? 'Stopped' : 'Done'}: ${matched} matched${unchangedText}, ${review} review`;
+                    status.textContent = `${stopRequested ? 'Stopped' : 'Done'}: ${matched} matched${unchangedText}, ${review} not matched`;
                 }
             } finally {
                 PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = false;
@@ -8746,26 +8760,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return found.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(entry => entry[1]);
         }
 
-        async function acoustidLookup(key, print) {
-            for (;;) {
-                let answer = null;
-                try {
-                    const response = await fetch('https://api.acoustid.org/v2/lookup', {
-                        method: 'POST',
-                        body: new URLSearchParams({ client: key, format: 'json', meta: 'recordingids sources',
-                            duration: print.duration, fingerprint: print.fingerprint }),
-                        signal: AbortSignal.timeout(30000),
-                    });
-                    if (response.status < 500 && response.status !== 429) answer = await response.json();
-                } catch { /* no answer yet: retried */ }
-                if (answer?.status === 'ok') return answer.results || [];
-                if (answer?.error && answer.error.code !== 14) { // 14: too many requests
-                    throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badKey: answer.error.code === 4 });
-                }
-                await sleep(1000);
-            }
-        }
-
         // Which file belongs to which track: in order when the counts and
         // lengths agree, otherwise by closest length (5 s at most).
         function filesForRows(rows, prints) {
@@ -8788,7 +8782,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
         // { candidate } to link, { choices } to pick from, or { reason }.
         async function acoustidRecording(key, track, print) {
-            const results = (await acoustidLookup(key, print)).filter(result => result.recordings?.length);
+            const results = (await mbtbAcoustidLookup(key, print)).filter(result => result.recordings?.length);
             const best = Math.max(0, ...results.map(result => result.score));
             const sources = new Map(), scores = new Map();
             for (const result of results) {
@@ -8823,29 +8817,39 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             attribution = 'Linked tracks to existing recordings by AcoustID (fingerprints of the release’s audio files), chosen with Recording Matcher.';
             appendNoteIfPossible();
             showResult(row, 'Matched', `${display} - AcoustID`, candidate.id);
+            foundBox(row)?.append(percent(candidate));
         }
 
-        // Numbered links beside the row's mark: one press links that recording.
+        const percent = recording => `${Math.round(recording.score * 100)}% AcoustID match`;
+
         function offerChoices(row, trackModel, choices, display) {
-            const mark = row.querySelector('.mbtb-match');
-            choices.forEach((recording, i) => {
-                const credit = (recording['artist-credit'] || []).map(part => `${part.name}${part.joinphrase || ''}`).join('');
-                const length = recording.length ? mbtbClock(recording.length) : '?';
-                mark?.append(mbtbEl('a', {
-                    href: `/recording/${recording.id}`, target: '_blank',
-                    title: `Link "${recording.title}" - ${credit} - ${length} - AcoustID ${Math.round(recording.score * 100)}%, ${recording.sources} submission${recording.sources === 1 ? '' : 's'}. Middle-click opens it.`,
-                    onclick: async event => {
-                        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-                        event.preventDefault();
+            const box = foundBox(row);
+            if (!box) return;
+            for (const recording of choices) {
+                const length = recording.length ? mbtbClock(recording.length) : '?:??';
+                box.append(mbtbEl('span', { className: 'mbtb-choice' },
+                    mbtbIconButton('tick', 'Use', `Link this track to "${recording.title}"`, async () => {
                         try {
                             await linkByAcoustid(row, trackModel, recording, display);
                             updateDuplicateHighlights();
                         } catch (error) {
-                            showResult(row, 'Review', `${display} - ${error.message}`);
+                            box.append(mbtbEl('span', { className: 'mbtb-choice' }, error.message));
                         }
-                    },
-                }, String(i + 1)));
-            });
+                    }), ' ',
+                    mbtbEl('a', { href: `/recording/${recording.id}`, target: '_blank', title: 'Open this recording' },
+                        mbtbEl('bdi', {}, recording.title)),
+                    mbtbEl('span', { className: 'comment' },
+                        recording.disambiguation ? ` (${recording.disambiguation})` : ''),
+                    ` ${length} · ${percent(recording)} · ${recording.sources} submission${recording.sources === 1 ? '' : 's'}`));
+            }
+        }
+
+        // For "Submit AcoustIDs" on the release page, once it is saved.
+        function keepPrints(prints) {
+            const title = PAGE_WINDOW.MB?.releaseEditor?.rootField?.release?.()?.name?.() || '';
+            const entry = { t: Date.now(), gid: MBTB_RELEASE_ID || '', title, prints };
+            const kept = Object.entries(GM_getValue(MBTB_PRINTS_KEY, {})).filter(([key]) => key !== (entry.gid || title));
+            GM_setValue(MBTB_PRINTS_KEY, Object.fromEntries([...kept.slice(-9), [entry.gid || title, entry]]));
         }
 
         async function runAcoustidMatcher(panel, key, files) {
@@ -8888,6 +8892,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 }));
                 const prints = read.filter(Boolean);
                 const perRow = stopRequested ? [] : filesForRows(rows, prints);
+                if (perRow.some(Boolean)) keepPrints(Array.from(rows, (row, i) => perRow[i]
+                    && { duration: perRow[i].duration, fingerprint: perRow[i].fingerprint }));
                 for (const [i, row] of rows.entries()) {
                     if (stopRequested) break;
                     if (!trackRowsUnchanged(rows)) throw new Error('The track order changed.');
@@ -8908,7 +8914,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                             matched++;
                         } else {
                             review++;
-                            showResult(row, 'Review', `${display} - ${found.reason}`);
+                            showReason(row, found.reason);
                             if (found.choices) offerChoices(row, models[i], found.choices, display);
                         }
                     } catch (error) {
@@ -8917,11 +8923,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                             throw error;
                         }
                         review++;
-                        showResult(row, 'Review', `${display} - ${error.message}`);
+                        showReason(row, error.message);
                     }
                 }
                 const unread = files.length - prints.length;
-                status.textContent = `${stopRequested ? 'Stopped' : 'Done'}: ${matched} matched, ${review} review` +
+                status.textContent = `${stopRequested ? 'Stopped' : 'Done'}: ${matched} matched, ${review} not matched` +
                     (unread && !stopRequested ? `, ${unread} unreadable files` : '');
             } catch (error) {
                 status.textContent = error.message;
@@ -25231,6 +25237,29 @@ function engine() {
     return { of };
 })();
 
+// Fingerprints kept from "Match by AcoustID" until the release is saved.
+const MBTB_PRINTS_KEY = 'acoustid-prints';
+// The recordings acoustid.org knows for a fingerprint.
+async function mbtbAcoustidLookup(key, print) {
+    for (;;) {
+        let answer = null;
+        try {
+            const response = await fetch('https://api.acoustid.org/v2/lookup', {
+                method: 'POST',
+                body: new URLSearchParams({ client: key, format: 'json', meta: 'recordingids sources',
+                    duration: print.duration, fingerprint: print.fingerprint }),
+                signal: AbortSignal.timeout(30000),
+            });
+            if (response.status < 500 && response.status !== 429) answer = await response.json();
+        } catch { /* no answer yet: retried */ }
+        if (answer?.status === 'ok') return answer.results || [];
+        if (answer?.error && answer.error.code !== 14) { // 14: too many requests
+            throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badKey: answer.error.code === 4 });
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Mixed-script words: Latin letters inside Cyrillic words (and the reverse),
 // after "MusicBrainz Ukrainian mixed-script detector" (MIT,
@@ -27111,6 +27140,119 @@ const mbtbTicks = (() => {
         if (mbtbRecCache.fresh(cache[recording], 'd')) fill(recording, 'd', cache[recording].d);
         if (pending.i.size || pending.a.size) schedule();
     });
+})();
+
+// ---------------------------------------------------------------------------
+// Submit AcoustIDs: after "Match by AcoustID" the files' fingerprints are kept.
+// Once the release is saved, its page offers to send them to acoustid.org for
+// the recordings that do not have them yet: new ones and hand-picked ones.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const gid = /^\/release\/([0-9a-f-]{36})\/?$/i.exec(location.pathname)?.[1];
+    if (!gid) return;
+    const all = GM_getValue(MBTB_PRINTS_KEY, {});
+    const fresh = Object.entries(all).filter(([, entry]) => Date.now() - entry.t < 7 * 864e5);
+    if (!fresh.length) return;
+    const forget = key => {
+        const now = GM_getValue(MBTB_PRINTS_KEY, {});
+        delete now[key];
+        GM_setValue(MBTB_PRINTS_KEY, now);
+    };
+
+    // { client, user, ... } to acoustid.org; asked again every second while busy.
+    async function send(fields) {
+        for (;;) {
+            let answer = null;
+            try {
+                const response = await fetch('https://api.acoustid.org/v2/submit',
+                    { method: 'POST', body: new URLSearchParams(fields), signal: AbortSignal.timeout(30000) });
+                if (response.status < 500 && response.status !== 429) answer = await response.json();
+            } catch { /* no answer yet: retried */ }
+            if (answer?.status === 'ok') return;
+            if (answer?.error && answer.error.code !== 14) {
+                throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badUser: answer.error.code === 6 });
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+
+    function offer(key, missing) {
+        const status = mbtbEl('span', { className: 'mbtb-submit-status', role: 'status' });
+        const many = missing.length === 1 ? '' : 's';
+        const button = mbtbIconButton('tick', `Submit ${missing.length} AcoustID${many}`,
+            `Send your files' fingerprints to acoustid.org for: ${missing.map(item => item.title).join(', ')}`, submit);
+        const field = mbtbEl('input', { type: 'text', hidden: true, placeholder: 'AcoustID user key',
+            title: 'Asked once: your own API key from acoustid.org/api-key. Enter saves it and submits.' });
+        const link = mbtbEl('a', { href: 'https://acoustid.org/api-key', target: '_blank', hidden: true }, 'get it');
+        field.addEventListener('keydown', event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            GM_setValue('acoustid-user-key', field.value.trim());
+            submit();
+        });
+        async function submit() {
+            const user = GM_getValue('acoustid-user-key', '');
+            field.hidden = link.hidden = Boolean(user);
+            if (!user) { field.focus(); return; }
+            button.disabled = true;
+            status.textContent = 'Submitting…';
+            const fields = { client: GM_getValue('acoustid-api-key', ''), user, format: 'json' };
+            missing.forEach((item, i) => {
+                fields[`duration.${i}`] = item.duration;
+                fields[`fingerprint.${i}`] = item.fingerprint;
+                fields[`mbid.${i}`] = item.recording;
+            });
+            try {
+                await send(fields);
+                forget(key);
+                button.remove();
+                status.textContent = `${missing.length} AcoustID${many} submitted.`;
+            } catch (error) {
+                if (error.badUser) GM_setValue('acoustid-user-key', '');
+                button.disabled = false;
+                status.textContent = error.message;
+            }
+        }
+        const box = mbtbEl('span', { className: 'mbtb-submit-acoustid',
+            style: 'margin-left: 1em; font-size: 12px; font-weight: normal; vertical-align: middle;' },
+            button, ' ', field, ' ', link, ' ', status);
+        // Beside "Tracklist"; the site redraws it, so it is put back.
+        const attach = () => {
+            const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
+            if (heading && !box.isConnected) heading.append(box);
+        };
+        attach();
+        new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
+    }
+
+    (async () => {
+        const release = await mbtbWs(`release/${gid}?inc=recordings+media`);
+        const tracks = (release.media || []).flatMap(medium =>
+            [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])].filter(Boolean));
+        const fits = entry => entry.prints.length === tracks.length && entry.prints.every((print, i) =>
+            !print || !tracks[i].length || Math.abs(tracks[i].length / 1000 - print.duration) <= 10);
+        // A release just added has no ID yet when matched: the editor sends us here.
+        let found = fresh.find(([, entry]) => entry.gid === gid && fits(entry));
+        if (!found && /\/release\/add(?:[?#]|$)/.test(document.referrer)) {
+            found = fresh.find(([, entry]) => !entry.gid && entry.title === release.title && fits(entry));
+            if (found) {
+                found[1].gid = gid;
+                GM_setValue(MBTB_PRINTS_KEY, { ...GM_getValue(MBTB_PRINTS_KEY, {}), [found[0]]: found[1] });
+            }
+        }
+        if (!found) return;
+        const [key, entry] = found;
+        const missing = [];
+        for (const [i, print] of entry.prints.entries()) {
+            const recording = tracks[i].recording?.id;
+            if (!print || !recording) continue;
+            const results = await mbtbAcoustidLookup(GM_getValue('acoustid-api-key', ''), print);
+            if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
+            missing.push({ ...print, recording, title: tracks[i].title });
+        }
+        if (missing.length) offer(key, missing);
+        else forget(key);
+    })().catch(error => console.warn('[MusicBrainz ToolBox] AcoustID submission not offered', error));
 })();
 
 // ---------------------------------------------------------------------------
@@ -30990,17 +31132,9 @@ function __bpMbGmXmlhttpRequest(details) {
 
     const style = document.createElement('style');
     style.textContent = `
-        #recordings tr.${UNLINKED_CLASS} > td {
-            background: #ffb300 !important;
-            color: #111 !important;
-            font-weight: 600;
-        }
-        #recordings tr.${UNLINKED_CLASS} > td a,
-        #recordings tr.${UNLINKED_CLASS} > td button {
-            color: #111 !important;
-        }
+        /* A stripe, not a fill: it suits light and dark themes. */
         #recordings tr.${UNLINKED_CLASS} > td:first-child {
-            box-shadow: inset 4px 0 0 #a85b00 !important;
+            box-shadow: inset 4px 0 0 #e8730c !important;
         }
     `;
     document.head.appendChild(style);
