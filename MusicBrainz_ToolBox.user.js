@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.225
+// @version      1.0.226
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23495,16 +23495,26 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 
 
 // Add cover art: the queued images sort themselves by type whenever a type is
-// ticked or unticked: Front, Obi, Back, Spine, Medium, Matrix/Runout, Booklet,
-// Poster, Tray, then everything else. Equal ones keep their order.
+// ticked or unticked: Front, Front + Obi, Obi, Back + Obi, Back, Spine, Medium,
+// Matrix/Runout, Booklet + Front, Booklet, Poster, Tray, then everything else.
+// Equal ones keep their order.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
     if (!/^\/release\/[0-9a-f-]{36}\/add-cover-art\/?$/i.test(location.pathname)) return;
-    // Type IDs, as on the page's checkboxes.
-    const ORDER = ['1', '5', '2', '6', '4', '15', '3', '11', '9'];
     const rows = () => [...document.querySelectorAll('tbody[data-bind="foreach: files_to_upload"] > tr')];
-    const rank = row => Math.min(ORDER.length, ...[...row.querySelectorAll('ul.cover-art-type-checkboxes input:checked')]
-        .map(box => ORDER.indexOf(box.value)).filter(index => index >= 0));
+    const rank = row => {
+        // Type IDs, as on the page's checkboxes.
+        const ticked = new Set([...row.querySelectorAll('ul.cover-art-type-checkboxes input:checked')]
+            .map(box => box.value));
+        const has = (...ids) => ids.every(id => ticked.has(id));
+        const order = [
+            has('1') && !has('3') && !has('5'), has('1', '5') && !has('3'),
+            has('5') && !has('2'), has('2', '5'), has('2'), has('6'), has('4'), has('15'),
+            has('3', '1'), has('3'), has('11'), has('9'),
+        ];
+        const at = order.indexOf(true);
+        return at < 0 ? order.length : at;
+    };
     function sort() {
         // Moved with the page's own arrows, one step at a time.
         for (let step = rows().length ** 2; step > 0; step--) {
