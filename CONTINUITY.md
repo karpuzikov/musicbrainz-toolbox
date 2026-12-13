@@ -450,3 +450,18 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-13 - v1.0.216 wrong-link marks as stripes - Under construction ⚠️
 - "Possibly wrong recording link" marks are a 4 px colored stripe on the cell, no longer a full fill (unreadable on a dark theme).
 - NOT RUN: the changed script itself; the look was previewed by restyling the page.
+
+## 2026-12-13 - v1.0.217 submit AcoustIDs - Under construction ⚠️
+- "Match by AcoustID" keeps the files' fingerprints (GM value acoustid-prints, 7 days, last 10 releases).
+- The saved release's page shows "Submit N AcoustIDs" beside "Tracklist" for recordings that lack the file's AcoustID. The AcoustID user key is asked once (acoustid-user-key).
+- Tested on a real release page with lookup and submission faked: 4 missing found, one submit request with 4 items.
+- NOT RUN: a real submission, the add-release to release-page hand-over, real Tampermonkey.
+
+## 2026-12-13 - v1.0.218 readable matcher results - Under construction ⚠️
+- AcoustID candidates are listed under "(add a new recording)": Use button, title link, length, match %, submissions. Only "Use" picks one. Replaces the numbered links.
+- No "review" warning sign (Match, ISRC, AcoustID): an unmatched track says why in that line.
+- NOT RUN: real Tampermonkey, real AcoustID answers.
+
+## 2026-12-13 - v1.0.219 unlinked rows as a stripe - Under construction ⚠️
+- Unlinked rows on the Recordings tab (both matchers) are marked by a 4 px orange stripe, no longer a solid orange fill.
+- NOT RUN: the changed style on a page.
