@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.223
+// @version      1.0.224
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28268,11 +28268,23 @@ function __bpMbGmXmlhttpRequest(details) {
         const node = document.getElementById('__NEXT_DATA__');
         if (!node?.textContent) return null;
         try {
-            return JSON.parse(node.textContent);
+            const data = JSON.parse(node.textContent);
+            renameReleaseFields(data?.props?.pageProps);
+            return data;
         } catch (error) {
             console.error('[Beatport MB Importer] Failed to parse __NEXT_DATA__', error);
             return null;
         }
+    }
+
+    // Since Dec 2026 the release has release_id, release_name, release_date.
+    function renameReleaseFields(pageProps) {
+        const release = pageProps?.release;
+        if (!release?.release_id) return pageProps;
+        release.id ??= release.release_id;
+        release.name ??= release.release_name;
+        release.new_release_date ??= String(release.release_date || '').slice(0, 10);
+        return pageProps;
     }
 
     function findTracksQuery(pageProps, releaseId = pageProps?.release?.id, page = null) {
@@ -28308,46 +28320,82 @@ function __bpMbGmXmlhttpRequest(details) {
         const response = await __bpMbFetch(url, { credentials: 'same-origin' });
         if (!response.ok) throw new Error(`Beatport metadata request failed: HTTP ${response.status}`);
         const json = await response.json();
-        return json.pageProps || json.props?.pageProps || null;
+        return renameReleaseFields(json.pageProps || json.props?.pageProps || null);
     }
 
     /*
-     * Since Nov 2026 Beatport no longer embeds a "tracks" query in the release
-     * page data; release.tracks holds only API URLs. Load each track page's data
-     * and add an equivalent "tracks" query so the rest of the importer is unchanged.
-     * shortcut: tracks load one by one and Beatport no longer exposes available_worldwide
-     * (so no XW country); batch requests if large releases get slow.
+     * The release page data no longer holds the tracks. Their public track pages
+     * are read instead, found by the track links on the release page.
+     * shortcut: only the tracks the page lists (100 at most), and Beatport no
+     * longer says available_worldwide, so no XW country.
      */
-    async function buildTracksQueryFromBeatportTrackPages(buildId, parts, pageProps) {
-        const trackIds = (pageProps?.release?.tracks || [])
-            .map(trackUrl => String(trackUrl).match(/\/tracks\/(\d+)\/?$/)?.[1])
-            .filter(Boolean);
-        if (!trackIds.length) return null;
+    const trackDetails = new Map();
 
-        const results = [];
-        for (const trackId of trackIds) {
-            const url = `https://www.beatport.com/_next/data/${encodeURIComponent(buildId)}/${encodeURIComponent(parts.locale)}/track/track/${trackId}.json?id=${trackId}`;
-            const response = await __bpMbFetch(url, { credentials: 'same-origin' });
-            if (!response.ok) throw new Error(`Beatport track ${trackId} request failed: HTTP ${response.status}`);
-            const json = await response.json();
-            const details = (json.pageProps?.dehydratedState?.queries || [])
-                .find(query => query?.queryKey?.[0] === `track-details-${trackId}`)?.state?.data;
-            if (!details) throw new Error(`Beatport track ${trackId} details were not found`);
-            results.push({
-                id: details.track_id,
-                name: details.track_name,
-                mix_name: details.mix_name,
-                artists: details.artists || [],
-                isrc: details.isrc,
-                length_ms: details.track_length_ms,
-                number: details.track_number,
-                bpm: details.bpm,
-                key: details.key,
-                genre: details.genre,
-                label: details.label,
-                release: details.release,
-            });
+    // The page draws its tracklist after loading: wait until the links settle.
+    async function renderedTrackIds() {
+        let ids = [];
+        for (let wait = 0; wait < 60; wait++) {
+            const now = [...new Set([...document.querySelectorAll('a[href*="/track/"]')]
+                .map(anchor => trackIdFromHref(anchor.href)).filter(Boolean))];
+            if (now.length && now.join() === ids.join() && wait > 2) return now;
+            ids = now;
+            await new Promise(resolve => setTimeout(resolve, 500));
         }
+        return ids;
+    }
+
+    async function readTrackPage(buildId, parts, trackId) {
+        if (trackDetails.has(trackId)) return trackDetails.get(trackId);
+        const url = `https://www.beatport.com/_next/data/${encodeURIComponent(buildId)}/${encodeURIComponent(parts.locale)}/track/track/${trackId}.json?id=${trackId}`;
+        const response = await __bpMbFetch(url, { credentials: 'same-origin' });
+        if (!response.ok) throw new Error(`Beatport track ${trackId} request failed: HTTP ${response.status}`);
+        const json = await response.json();
+        const details = (json.pageProps?.dehydratedState?.queries || [])
+            .find(query => query?.queryKey?.[0] === `track-details-${trackId}`)?.state?.data;
+        if (!details) throw new Error(`Beatport track ${trackId} details were not found`);
+        const artists = details.artists || [];
+        const track = {
+            id: details.track_id,
+            name: details.track_name,
+            mix_name: details.mix_name,
+            artists: artists.filter(artist => artist.type !== 'Remixer'),
+            remixers: artists.filter(artist => artist.type === 'Remixer'),
+            isrc: details.isrc,
+            length_ms: details.track_length_ms,
+            number: details.track_number,
+            bpm: details.bpm,
+            key: details.key,
+            genre: details.genre,
+            label: details.label,
+            release: details.release,
+        };
+        trackDetails.set(trackId, track);
+        return track;
+    }
+
+    async function buildTracksQueryFromBeatportTrackPages(buildId, parts, pageProps) {
+        const ids = await renderedTrackIds();
+        const read = [];
+        let next = 0;
+        await Promise.all(Array.from({ length: 6 }, async () => {
+            while (next < ids.length) {
+                const i = next++;
+                read[i] = await readTrackPage(buildId, parts, ids[i]);
+            }
+        }));
+        // The player and other links may belong to other releases.
+        const results = read.filter(track => String(track?.release?.id) === parts.id)
+            .sort((first, second) => first.number - second.number);
+        if (!results.length) return null;
+        if (results.some((track, index) => track.number !== index + 1)) {
+            throw new Error('Not every Beatport track is listed on the page. Scroll through it and reload.');
+        }
+        const counted = Number(pageProps.release.track_count || 0);
+        if (results.length >= 100 && counted > results.length) {
+            throw new Error(`This release has ${counted} tracks; only the first ${results.length} can be read.`);
+        }
+        pageProps.release.beatport_track_count = counted;
+        pageProps.release.track_count = results.length;
 
         const query = {
             queryKey: ['tracks', { release_id: parts.id, page: 1 }],
@@ -28385,7 +28433,7 @@ function __bpMbGmXmlhttpRequest(details) {
          * or more than one generic "tracks" query. Re-fetch the release payload
          * when the selected query is incomplete before doing anything else.
          */
-        if (!query || (expected && currentResults.length < Math.min(expected, 100))) {
+        if (query && expected && currentResults.length < Math.min(expected, 100)) {
             const freshProps = await fetchPageProps(next.buildId, parts, 1);
             if (String(freshProps?.release?.id || '') === parts.id) {
                 pageProps = freshProps;
@@ -28403,6 +28451,7 @@ function __bpMbGmXmlhttpRequest(details) {
         if (!query) {
             query = await buildTracksQueryFromBeatportTrackPages(next.buildId, parts, pageProps);
             currentResults = query?.state?.data?.results || [];
+            expected = currentResults.length;
         }
 
         if (!query) {
@@ -30885,7 +30934,9 @@ function __bpMbGmXmlhttpRequest(details) {
             }
 
             displayReleaseMetadata(release, tracks);
-            setNativeStatus('');
+            const counted = release.beatport_track_count;
+            setNativeStatus(counted && counted !== tracks.length
+                ? `Beatport counts ${counted} tracks; its page lists ${tracks.length}. Check before importing.` : '');
             installIdleUi(release, trackResults, serial);
             currentReleaseForIndicator = {release, serial};
             void updateMusicBrainzReleaseIndicator(release, serial);

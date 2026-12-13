@@ -481,3 +481,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-13 - v1.0.223 sort cover art by type - Under construction ⚠️
 - Add cover art: queued images are reordered when a type is ticked: Front, Obi, Back, Spine, Medium, Matrix/Runout, Booklet, Poster, Tray, others.
 - NOT RUN: real Tampermonkey, a real upload.
+
+## 2026-12-13 - v1.0.224 Beatport importer after their page change - Under construction ⚠️
+- Beatport renamed the release fields and dropped the tracks from the page data: tracks are now read from their public track pages, found by the links on the release page.
+- Release type is not prefilled (Beatport gives only a type number). Track count differences are shown.
+- NOT RUN: real Tampermonkey, the Import button through to MusicBrainz, releases over 100 tracks.
