@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.224
+// @version      1.0.225
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -112,6 +112,22 @@ function __mbtbRetryGm(details) {
 {
 const fetch = __mbtbRetryFetch;
 const GM_xmlhttpRequest = __mbtbRetryGm;
+
+// MusicBrainz lookups made from other sites are cached, "not found" too.
+// Coming back to the tab asks again only after the user clicked one of the
+// script's buttons there (to add or link the release). Call the returned
+// function on return: true once after such a click.
+function __mbToolBoxClickFlag(selector) {
+    let clicked = false;
+    const mark = event => { if (event.target.closest?.(selector)) clicked = true; };
+    document.addEventListener('click', mark, true);
+    document.addEventListener('auxclick', mark, true);
+    return () => {
+        const was = clicked && document.visibilityState === 'visible';
+        if (was) clicked = false;
+        return was;
+    };
+}
 
 // Beatport and BPTopTracker pages run only the importer at the end of the file.
 if (!/(?:^|[.])(?:beatport|bptoptracker)[.]com$/i.test(location.hostname)) {
@@ -880,22 +896,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 },
             });
         });
-    }
-
-    // MusicBrainz lookups made from other sites are cached, "not found" too.
-    // Coming back to the tab asks again only after the user clicked one of the
-    // script's buttons there (to add or link the release). Call the returned
-    // function on return: true once after such a click.
-    function __mbToolBoxClickFlag(selector) {
-        let clicked = false;
-        const mark = event => { if (event.target.closest?.(selector)) clicked = true; };
-        document.addEventListener('click', mark, true);
-        document.addEventListener('auxclick', mark, true);
-        return () => {
-            const was = clicked && document.visibilityState === 'visible';
-            if (was) clicked = false;
-            return was;
-        };
     }
 
     let __mbToolBoxAppleTokenPromise = null;
