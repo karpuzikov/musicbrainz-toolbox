@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.213
+// @version      1.0.214
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -7219,6 +7219,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         let running = false;
         let stopRequested = false;
         let needsAttribution = false;
+        let attribution = '';
+        const MATCHER_NOTE = 'Linked tracks to existing recordings chosen by Recording Matcher.';
     
         function artistCreditFromCell(cell) {
             const span = cell?.querySelector('span');
@@ -7463,6 +7465,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; margin-left: .5em; font-size: 11px; }
             #mb-safe-recording-matcher .mb-safe-token { width: 9em; margin-left: 4px; font-size: 11px; }
             .mbtb-match { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; font-size: 11px; white-space: nowrap; }
+            .mbtb-match a { padding: 0 3px; }
             #track-recording-assignation input.mbtb-isrc-in { width: 10.5em !important; font: 11px monospace; }
             #track-recording-assignation .mbtb-isrc-cell { width: 1%; }
             #track-recording-assignation td.name bdi { white-space: nowrap; }
@@ -8144,6 +8147,10 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 );
             }
     
+            return linkRecordingDirect(row, trackModel, candidate);
+        }
+
+        async function linkRecordingDirect(row, trackModel, candidate) {
             const entity = recordingEntityFromWs(candidate);
 
             // This is an explicit ToolBox replacement chosen from the user's
@@ -8163,7 +8170,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }, 8000);
     
             if (!linked) {
-                throw new Error('MusicBrainz did not confirm the exact ISRC recording link');
+                throw new Error('MusicBrainz did not confirm the recording link');
             }
     
             return linked;
@@ -8176,7 +8183,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             // Once per matching action: a note the user deletes stays deleted.
             needsAttribution = false;
             const value = mbtbNote(textarea.value,
-                'Linked tracks to existing recordings chosen by Recording Matcher.', SCRIPT_URL);
+                attribution, SCRIPT_URL);
             if (value === textarea.value) return;
             const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
             if (setter) setter.call(textarea, value);
@@ -8440,6 +8447,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }
 
             needsAttribution = true;
+            attribution = MATCHER_NOTE;
             appendNoteIfPossible();
             status.textContent =
                 `Switched all ${linked.length} linked tracks to Add a new recording.`;
@@ -8609,6 +8617,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
                         matched++;
                         needsAttribution = true;
+                        attribution = MATCHER_NOTE;
                         appendNoteIfPossible();
                         showResult(row,
                             chosen.cached ? 'Matched (cached ISRC choice)' : 'Matched',
@@ -8699,6 +8708,259 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             inputs()[0]?.focus();
         }
 
+        // ---- Match by AcoustID: fingerprint the audio files in a folder, ask
+        // acoustid.org which recordings have them, link those.
+        const ACOUSTID_KEY = 'acoustid-api-key';
+        const AUDIO_FILE = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac)$/i;
+
+        // Audio files of a folder chosen on this computer, in path order. null = cancelled.
+        async function pickAudioFiles() {
+            const found = [];
+            if (PAGE_WINDOW.showDirectoryPicker) {
+                let folder;
+                try {
+                    folder = await PAGE_WINDOW.showDirectoryPicker();
+                } catch (error) {
+                    if (error.name === 'AbortError') return null;
+                    throw error;
+                }
+                const walk = async (directory, path) => {
+                    for await (const entry of directory.values()) {
+                        if (entry.kind === 'directory') await walk(entry, `${path}${entry.name}/`);
+                        else if (AUDIO_FILE.test(entry.name)) found.push([path + entry.name, await entry.getFile()]);
+                    }
+                };
+                await walk(folder, '');
+            } else {
+                const files = await new Promise(resolve => {
+                    const input = mbtbEl('input', { type: 'file', webkitdirectory: true });
+                    input.addEventListener('change', () => resolve([...input.files]));
+                    input.addEventListener('cancel', () => resolve(null));
+                    input.click();
+                });
+                if (!files) return null;
+                for (const file of files) if (AUDIO_FILE.test(file.name)) found.push([file.webkitRelativePath || file.name, file]);
+            }
+            return found.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(entry => entry[1]);
+        }
+
+        async function acoustidLookup(key, print) {
+            for (;;) {
+                let answer = null;
+                try {
+                    const response = await fetch('https://api.acoustid.org/v2/lookup', {
+                        method: 'POST',
+                        body: new URLSearchParams({ client: key, format: 'json', meta: 'recordingids sources',
+                            duration: print.duration, fingerprint: print.fingerprint }),
+                        signal: AbortSignal.timeout(30000),
+                    });
+                    if (response.status < 500 && response.status !== 429) answer = await response.json();
+                } catch { /* no answer yet: retried */ }
+                if (answer?.status === 'ok') return answer.results || [];
+                if (answer?.error && answer.error.code !== 14) { // 14: too many requests
+                    throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badKey: answer.error.code === 4 });
+                }
+                await sleep(1000);
+            }
+        }
+
+        // Which file belongs to which track: in order when the counts and
+        // lengths agree, otherwise by closest length (5 s at most).
+        function filesForRows(rows, prints) {
+            const lengths = rows.map(row => (readTrack(row).length || 0) / 1000);
+            if (prints.length === rows.length &&
+                lengths.every((length, i) => !length || Math.abs(length - prints[i].duration) <= 10)) return prints;
+            const pairs = [];
+            lengths.forEach((length, row) => prints.forEach((print, file) => {
+                const off = Math.abs(length - print.duration);
+                if (length && off <= 5) pairs.push({ row, file, off });
+            }));
+            const result = [], used = new Set();
+            for (const { row, file } of pairs.sort((a, b) => a.off - b.off)) {
+                if (result[row] || used.has(file)) continue;
+                result[row] = prints[file];
+                used.add(file);
+            }
+            return result;
+        }
+
+        // { candidate } to link, { choices } to pick from, or { reason }.
+        async function acoustidRecording(key, track, print) {
+            const results = (await acoustidLookup(key, print)).filter(result => result.recordings?.length);
+            const best = Math.max(0, ...results.map(result => result.score));
+            const sources = new Map(), scores = new Map();
+            for (const result of results) {
+                if (result.score < Math.max(0.8, best - 0.05)) continue;
+                for (const recording of result.recordings) {
+                    sources.set(recording.id, (sources.get(recording.id) || 0) + (recording.sources || 1));
+                    scores.set(recording.id, Math.max(scores.get(recording.id) || 0, result.score));
+                }
+            }
+            if (!sources.size) return { reason: 'No recording has this AcoustID' };
+            const found = new Map();
+            for (const id of [...sources.keys()].sort((a, b) => sources.get(b) - sources.get(a)).slice(0, 10)) {
+                let recording;
+                try {
+                    recording = await mbtbWs(`recording/${id}?inc=artist-credits`);
+                } catch { continue; } // removed since it was submitted
+                if (!recording.video) found.set(recording.id, { ...recording, sources: sources.get(id), score: scores.get(id) });
+            }
+            const length = track.length || print.duration * 1000;
+            const all = [...found.values()].filter(r => !r.length || Math.abs(r.length - length) <= 7000);
+            if (!all.length) return { reason: 'The recordings with this AcoustID have another length' };
+            const named = all.filter(r => mbtbLoose(r.title) === mbtbLoose(track.title));
+            const pool = named.length ? named : all;
+            const clear = pool.length === 1 || pool[0].sources >= 5 * pool[1].sources;
+            if (clear && (named.length || pool[0].score >= 0.9)) return { candidate: pool[0] };
+            return { choices: pool, reason: pool.length > 1 ? `${pool.length} recordings have this AcoustID` : 'Weak AcoustID match' };
+        }
+
+        async function linkByAcoustid(row, trackModel, candidate, display) {
+            await linkRecordingDirect(row, trackModel, candidate);
+            needsAttribution = true;
+            attribution = 'Linked tracks to existing recordings by AcoustID (fingerprints of the release’s audio files), chosen with Recording Matcher.';
+            appendNoteIfPossible();
+            showResult(row, 'Matched', `${display} - AcoustID`, candidate.id);
+        }
+
+        // Numbered links beside the row's mark: one press links that recording.
+        function offerChoices(row, trackModel, choices, display) {
+            const mark = row.querySelector('.mbtb-match');
+            choices.forEach((recording, i) => {
+                const credit = (recording['artist-credit'] || []).map(part => `${part.name}${part.joinphrase || ''}`).join('');
+                const length = recording.length ? mbtbClock(recording.length) : '?';
+                mark?.append(mbtbEl('a', {
+                    href: `/recording/${recording.id}`, target: '_blank',
+                    title: `Link "${recording.title}" - ${credit} - ${length} - AcoustID ${Math.round(recording.score * 100)}%, ${recording.sources} submission${recording.sources === 1 ? '' : 's'}. Middle-click opens it.`,
+                    onclick: async event => {
+                        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                        event.preventDefault();
+                        try {
+                            await linkByAcoustid(row, trackModel, recording, display);
+                            updateDuplicateHighlights();
+                        } catch (error) {
+                            showResult(row, 'Review', `${display} - ${error.message}`);
+                        }
+                    },
+                }, String(i + 1)));
+            });
+        }
+
+        async function runAcoustidMatcher(panel, key, files) {
+            const rows = [...document.querySelectorAll('#recordings tr.track')];
+            const models = releaseTrackModels();
+            const status = panel.querySelector('.mb-safe-status');
+            clearResults();
+            if (!rows.length || models.length !== rows.length || document.querySelector('#recordings .edit-recording')) {
+                status.textContent = 'Load every disc first.';
+                return;
+            }
+            if (!files.length) {
+                status.textContent = 'No audio files in that folder.';
+                return;
+            }
+            const buttons = ['start', 'isrc', 'acoustid', 'highlighted', 'remove-links']
+                .map(name => panel.querySelector(`.mb-safe-${name}`));
+            const stop = panel.querySelector('.mb-safe-stop');
+            running = true;
+            PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = true;
+            stopRequested = false;
+            buttons.forEach(button => { button.disabled = true; });
+            stop.hidden = false;
+            let matched = 0, review = 0;
+            try {
+                const prints = [];
+                for (const [i, file] of files.entries()) {
+                    if (stopRequested) break;
+                    status.textContent = `Reading file ${i + 1}/${files.length}`;
+                    await sleep(0);
+                    try {
+                        prints.push({ ...await mbtbFingerprint.of(file), name: file.name });
+                    } catch (error) {
+                        console.warn('[MusicBrainz ToolBox] unreadable audio file', file.name, error);
+                    }
+                }
+                const perRow = stopRequested ? [] : filesForRows(rows, prints);
+                for (const [i, row] of rows.entries()) {
+                    if (stopRequested) break;
+                    if (!trackRowsUnchanged(rows)) throw new Error('The track order changed.');
+                    status.textContent = `${i + 1}/${rows.length}`;
+                    const track = readTrack(row);
+                    const existing = readLinkedRecording(row);
+                    const print = perRow[i];
+                    const display = `${track.title || '(untitled)'}${print ? ` (${print.name})` : ''}`;
+                    if (existing.id) {
+                        showResult(row, 'Already linked', display, existing.id);
+                        continue;
+                    }
+                    try {
+                        const found = print ? await acoustidRecording(key, track, print) : { reason: 'No file for this track' };
+                        if (stopRequested) break;
+                        if (found.candidate) {
+                            await linkByAcoustid(row, models[i], found.candidate, display);
+                            matched++;
+                        } else {
+                            review++;
+                            showResult(row, 'Review', `${display} - ${found.reason}`);
+                            if (found.choices) offerChoices(row, models[i], found.choices, display);
+                        }
+                    } catch (error) {
+                        if (error.badKey) {
+                            GM_setValue(ACOUSTID_KEY, '');
+                            throw error;
+                        }
+                        review++;
+                        showResult(row, 'Review', `${display} - ${error.message}`);
+                    }
+                }
+                const unread = files.length - prints.length;
+                status.textContent = `${stopRequested ? 'Stopped' : 'Done'}: ${matched} matched, ${review} review` +
+                    (unread && !stopRequested ? `, ${unread} unreadable files` : '');
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = false;
+                running = false;
+                buttons.forEach(button => { button.disabled = false; });
+                stop.hidden = true;
+                appendNoteIfPossible();
+                updateDuplicateHighlights();
+            }
+        }
+
+        // The key once (a small field beside the button), then the folder.
+        async function openAcoustidDialog(panel) {
+            if (running) return;
+            const field = panel.querySelector('.mb-safe-acoustid-key');
+            if (field) {
+                const value = field.querySelector('input').value.trim();
+                if (!value) { field.remove(); return; }
+                GM_setValue(ACOUSTID_KEY, value);
+                field.remove();
+            }
+            const key = GM_getValue(ACOUSTID_KEY, '');
+            if (!key) {
+                const input = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: 'AcoustID API key',
+                    title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' });
+                input.addEventListener('keydown', event => {
+                    if (event.key === 'Enter') { event.preventDefault(); openAcoustidDialog(panel); }
+                    if (event.key === 'Escape') input.parentElement.remove();
+                });
+                panel.querySelector('.mb-safe-acoustid').after(mbtbEl('span', { className: 'mb-safe-acoustid-key' }, input, ' ',
+                    mbtbEl('a', { href: 'https://acoustid.org/new-application', target: '_blank' }, 'get one')));
+                input.focus();
+                return;
+            }
+            let files;
+            try {
+                files = await pickAudioFiles();
+            } catch (error) {
+                panel.querySelector('.mb-safe-status').textContent = `Folder not opened: ${error.message}`;
+                return;
+            }
+            if (files) await runAcoustidMatcher(panel, key, files);
+        }
+
         function migrateLocalIsrcChoices() {
             const merged = readIsrcChoiceCache();
             if (Object.keys(merged).length) writeIsrcChoiceCache(merged);
@@ -8714,6 +8976,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 mbtbIconButton('search', 'Match', 'Match unlinked recordings (artist circles + title + max 7 s)',
                     run(runMatcher), 'mb-safe-start'),
                 mbtbIconButton('search', 'ISRC', 'Match by ISRC (exact ISRC only)', run(openIsrcDialog), 'mb-safe-isrc'),
+                mbtbIconButton('search', 'AcoustID', 'Match by AcoustID: pick the folder with this release’s audio files',
+                    run(openAcoustidDialog), 'mb-safe-acoustid'),
                 mbtbIconButton('tick', 'Auto', 'Auto-match the highlighted (duplicate) links',
                     run(runHighlightedMatcher), 'mb-safe-highlighted'),
                 mbtbIconButton('delete', 'Unlink', 'Remove all recording links', run(removeAllLinks),
@@ -24568,6 +24832,370 @@ function mbtbReleaseData(gid, inc = 'recordings+artist-credits+release-groups') 
 const mbtbCredit = credit => (credit || []).map(name => `${name.name}${name.joinphrase || ''}`).join('');
 const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
     .replace(/[‘’´`]/g, "'").replace(/[“”„]/g, '"').replace(/[‐-―]/g, '-').replace(/\s+/g, ' ').trim();
+
+// ---------------------------------------------------------------------------
+// AcoustID fingerprints of files on this computer, made in the page. Apple
+// Lossless is decoded here (after Apple's ALAC reference decoder, Apache 2.0);
+// everything else by the browser. The fingerprint is Chromaprint's default
+// algorithm (after acoustid/chromaprint, MIT).
+const mbtbFingerprint = (() => {
+    const RATE = 11025, SECONDS = 120;
+
+    // ---- Apple Lossless in an MP4 file: { rate, length, channels: [Float32Array] } or null.
+    function alac(buffer, seconds) {
+        const bytes = new Uint8Array(buffer), view = new DataView(buffer);
+        const type = at => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+        function* boxes(from, to) {
+            for (let at = from; at + 8 <= to;) {
+                let size = view.getUint32(at), head = 8;
+                if (size === 1) { size = view.getUint32(at + 8) * 4294967296 + view.getUint32(at + 12); head = 16; }
+                if (!size) size = to - at;
+                if (size < head) return;
+                yield { type: type(at + 4), from: at + head, to: Math.min(to, at + size) };
+                at += size;
+            }
+        }
+        const child = (box, name) => { if (box) for (const b of boxes(box.from, box.to)) if (b.type === name) return b; return null; };
+        const moov = child({ from: 0, to: bytes.length }, 'moov');
+        if (!moov) return null;
+        let table = null, cookie = -1;
+        for (const trak of boxes(moov.from, moov.to)) {
+            const stbl = child(child(child(trak, 'mdia'), 'minf'), 'stbl');
+            const stsd = child(stbl, 'stsd');
+            if (!stsd || type(stsd.from + 12) !== 'alac') continue;
+            const end = stsd.from + 8 + view.getUint32(stsd.from + 8);
+            for (let at = stsd.from + 24; at + 32 <= end; at++) {
+                if (type(at) === 'alac') { cookie = at + 8; break; }
+            }
+            table = stbl;
+            break;
+        }
+        if (cookie < 0) return null;
+        const frameLength = view.getUint32(cookie), depth = bytes[cookie + 5], historyMult = bytes[cookie + 6],
+            initialHistory = bytes[cookie + 7], limit = bytes[cookie + 8], channelCount = bytes[cookie + 9],
+            rate = view.getUint32(cookie + 20);
+
+        const stsz = child(table, 'stsz'), stsc = child(table, 'stsc');
+        const stco = child(table, 'stco'), co64 = stco ? null : child(table, 'co64');
+        const fixed = view.getUint32(stsz.from + 4), count = view.getUint32(stsz.from + 8);
+        const sizeOf = i => fixed || view.getUint32(stsz.from + 12 + i * 4);
+        const chunks = view.getUint32((stco || co64).from + 4);
+        const offsetOf = i => (stco ? view.getUint32(stco.from + 8 + i * 4)
+            : view.getUint32(co64.from + 8 + i * 8) * 4294967296 + view.getUint32(co64.from + 12 + i * 8));
+        const runs = [];
+        for (let i = 0, n = view.getUint32(stsc.from + 4); i < n; i++) {
+            runs.push([view.getUint32(stsc.from + 8 + i * 12) - 1, view.getUint32(stsc.from + 12 + i * 12)]);
+        }
+
+        const wanted = Math.min(count * frameLength, Math.ceil(seconds * rate) + frameLength);
+        const out = Array.from({ length: channelCount }, () => new Float32Array(wanted));
+        const scale = 1 / 2 ** (depth - 1);
+        let position = 0; // in bits
+        const peek = () => { // the next 32 bits
+            const i = position >>> 3, s = position & 7;
+            return ((((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) << s) | (bytes[i + 4] >>> (8 - s))) >>> 0;
+        };
+        const read = n => {
+            if (!n) return 0;
+            const value = peek() >>> (32 - n);
+            position = (position + n) | 0;
+            return value;
+        };
+        const signed = (value, bits) => (value << (32 - bits)) >> (32 - bits);
+        const log2 = v => (v ? 31 - Math.clz32(v) : 0);
+        const scalar = (k, bits) => {
+            let x = Math.clz32(~peek()); // leading ones
+            if (x > 9) x = 9;
+            position = (position + (x < 9 ? x + 1 : 9)) | 0;
+            if (x > 8) return read(bits);
+            if (k !== 1) {
+                const extra = read(k);
+                x = x * ((1 << k) - 1);
+                if (extra > 1) x += extra - 1;
+                else position = (position - 1) | 0;
+            }
+            return x;
+        };
+        function residuals(target, n, bits, mult) {
+            let history = initialHistory, sign = 0;
+            for (let i = 0; i < n; i++) {
+                const x = scalar(Math.min(log2((history >> 9) + 3), limit), bits) + sign;
+                sign = 0;
+                target[i] = (x >>> 1) ^ -(x & 1);
+                if (x > 0xffff) history = 0xffff;
+                else history += x * mult - ((history * mult) >> 9);
+                if (history < 128 && i + 1 < n) {
+                    let run = scalar(Math.min(7 - log2(history) + ((history + 16) >> 6), limit), 16);
+                    if (run > 0) {
+                        if (run >= n - i) run = n - i - 1;
+                        target.fill(0, i + 1, i + 1 + run);
+                        i += run;
+                    }
+                    if (run <= 0xffff) sign = 1;
+                    history = 0;
+                }
+            }
+        }
+        function predict(error, target, n, bits, coefs, order, quant) {
+            target[0] = error[0];
+            if (!order) { for (let i = 1; i < n; i++) target[i] = error[i]; return; }
+            const warm = order === 31 ? n - 1 : order;
+            for (let i = 1; i <= warm && i < n; i++) target[i] = signed(target[i - 1] + error[i], bits);
+            if (order === 31) return;
+            const round = 1 << (quant - 1), up = 32 - bits;
+            for (let i = order + 1; i < n; i = (i + 1) | 0) {
+                const base = (i - order) | 0, first = target[base - 1] | 0;
+                let value = round, left = error[i] | 0;
+                for (let j = 0; j < order; j = (j + 1) | 0) value = (value + Math.imul((target[base + j] - first) | 0, coefs[j])) | 0;
+                target[i] = (((value >> quant) + first + left) << up) >> up;
+                if (left > 0) {
+                    for (let j = 0; j < order && left > 0; j = (j + 1) | 0) {
+                        const v = (first - target[base + j]) | 0, s = (v >> 31) | (-v >>> 31);
+                        coefs[j] -= s;
+                        left = (left - Math.imul(Math.imul(v, s) >> quant, j + 1)) | 0;
+                    }
+                } else if (left < 0) {
+                    for (let j = 0; j < order && left < 0; j = (j + 1) | 0) {
+                        const v = (first - target[base + j]) | 0, s = (v >> 31) | (-v >>> 31);
+                        coefs[j] += s;
+                        left = (left - Math.imul(Math.imul(v, -s) >> quant, j + 1)) | 0;
+                    }
+                }
+            }
+        }
+        const work = [new Int32Array(frameLength), new Int32Array(frameLength)];
+        const error = new Int32Array(frameLength);
+        const low = [new Int32Array(frameLength), new Int32Array(frameLength)];
+        // One SCE/CPE/LFE element: returns the number of samples.
+        function element(width) {
+            read(16);
+            const hasSize = read(1), extra = read(2) * 8, plain = read(1);
+            const n = hasSize ? read(32) : frameLength;
+            const bits = depth - extra + width - 1;
+            let shift = 0, weight = 0;
+            if (!plain) {
+                shift = read(8);
+                weight = read(8);
+                const headers = [];
+                for (let c = 0; c < width; c++) {
+                    const mode = read(4), quant = read(4), mult = read(3), order = read(5);
+                    const coefs = new Int32Array(order);
+                    for (let i = order - 1; i >= 0; i--) coefs[i] = signed(read(16), 16);
+                    headers.push({ mode, quant, mult, order, coefs });
+                }
+                if (extra) for (let i = 0; i < n; i++) for (let c = 0; c < width; c++) low[c][i] = read(extra);
+                for (let c = 0; c < width; c++) {
+                    const { mode, quant, mult, order, coefs } = headers[c];
+                    residuals(error, n, bits, (mult * historyMult) >> 2);
+                    if (mode === 15) predict(error, error, n, bits, null, 31, 0);
+                    predict(error, work[c], n, bits, coefs, order, quant);
+                }
+            } else {
+                for (let i = 0; i < n; i++) for (let c = 0; c < width; c++) work[c][i] = signed(read(depth), depth);
+            }
+            if (width === 2 && weight) {
+                for (let i = 0; i < n; i++) {
+                    const b = work[1][i], a = work[0][i] - ((b * weight) >> shift);
+                    work[0][i] = b + a;
+                    work[1][i] = a;
+                }
+            }
+            if (extra && !plain) {
+                for (let c = 0; c < width; c++) for (let i = 0; i < n; i++) work[c][i] = (work[c][i] << extra) | low[c][i];
+            }
+            return n;
+        }
+
+        let sample = 0, filled = 0, run = 0;
+        for (let chunk = 0; chunk < chunks && filled < wanted && sample < count; chunk++) {
+            while (run + 1 < runs.length && runs[run + 1][0] <= chunk) run++;
+            let at = offsetOf(chunk);
+            for (let s = 0; s < runs[run][1] && filled < wanted && sample < count; s++, sample++) {
+                position = (at * 8) | 0;
+                at += sizeOf(sample);
+                let channel = 0, n = 0;
+                while (position < at * 8) {
+                    const tag = read(3);
+                    if (tag === 7) break;
+                    if (tag !== 0 && tag !== 1 && tag !== 3) throw new Error('unreadable Apple Lossless data');
+                    const width = tag === 1 ? 2 : 1;
+                    n = element(width);
+                    for (let c = 0; c < width && channel < channelCount; c++, channel++) {
+                        const target = out[channel];
+                        for (let i = 0; i < n && filled + i < wanted; i++) target[filled + i] = work[c][i] * scale;
+                    }
+                }
+                filled += n;
+            }
+        }
+        return { rate, length: count * frameLength / rate, channels: out.map(c => c.subarray(0, Math.min(filled, wanted))) };
+    }
+
+    // ---- 11025 Hz mono 16-bit, the fingerprint's input.
+    function downsample(channels, rate, seconds) {
+        const ratio = rate / RATE, cutoff = Math.min(1, 1 / ratio) * 0.9;
+        const half = Math.ceil(16 / cutoff), phases = 128, taps = half * 2;
+        const table = new Float32Array((phases + 1) * taps);
+        for (let p = 0; p <= phases; p++) {
+            let sum = 0;
+            for (let t = 0; t < taps; t++) {
+                const x = t - half + 1 - p / phases;
+                const sinc = x ? Math.sin(Math.PI * x * cutoff) / (Math.PI * x * cutoff) : 1;
+                const window = 0.42 + 0.5 * Math.cos(Math.PI * x / half) + 0.08 * Math.cos(2 * Math.PI * x / half);
+                table[p * taps + t] = sinc * window;
+                sum += sinc * window;
+            }
+            for (let t = 0; t < taps; t++) table[p * taps + t] /= sum;
+        }
+        const length = channels[0].length;
+        let mono = channels[0];
+        if (channels.length > 1) {
+            mono = new Float32Array(length);
+            for (const channel of channels) for (let i = 0; i < length; i++) mono[i] += channel[i] / channels.length;
+        }
+        const out = new Int16Array(Math.min(Math.floor(length / ratio), seconds * RATE));
+        for (let n = 0; n < out.length; n++) {
+            const at = n * ratio, base = Math.floor(at), row = Math.round((at - base) * phases) * taps;
+            let value = 0;
+            for (let t = 0, i = base - half + 1; t < taps; t++, i++) {
+                if (i >= 0 && i < length) value += mono[i] * table[row + t];
+            }
+            out[n] = Math.max(-32768, Math.min(32767, Math.round(value * 32768)));
+        }
+        return out;
+    }
+
+    // ---- Chromaprint, algorithm 2 (id 1), fpcalc's default.
+    const CLASSIFIERS = [ // filter, band, bands, frames, three thresholds
+        [0, 4, 3, 15, 1.98215, 2.35817, 2.63523], [4, 4, 6, 15, -1.03809, -0.651211, -0.282167],
+        [1, 0, 4, 16, -0.298702, 0.119262, 0.558497], [3, 8, 2, 12, -0.105439, 0.0153946, 0.135898],
+        [3, 4, 4, 8, -0.142891, 0.0258736, 0.200632], [4, 0, 3, 5, -0.826319, -0.590612, -0.368214],
+        [1, 2, 2, 9, -0.557409, -0.233035, 0.0534525], [2, 7, 3, 4, -0.0646826, 0.00620476, 0.0784847],
+        [2, 6, 2, 16, -0.192387, -0.029699, 0.215855], [2, 1, 3, 2, -0.0397818, -0.00568076, 0.0292026],
+        [5, 10, 1, 15, -0.53823, -0.369934, -0.190235], [3, 6, 2, 10, -0.124877, 0.0296483, 0.139239],
+        [2, 1, 1, 14, -0.101475, 0.0225617, 0.231971], [3, 5, 6, 4, -0.0799915, -0.00729616, 0.063262],
+        [1, 9, 2, 12, -0.272556, 0.019424, 0.302559], [3, 4, 2, 14, -0.164292, -0.0321188, 0.0846339],
+    ];
+    function raw(samples) {
+        const SIZE = 4096, HOP = SIZE - (SIZE - Math.floor(SIZE / 3));
+        const window = new Float64Array(SIZE), cos = new Float64Array(SIZE / 2), sin = new Float64Array(SIZE / 2);
+        for (let i = 0; i < SIZE; i++) window[i] = (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (SIZE - 1))) / 32767;
+        for (let i = 0; i < SIZE / 2; i++) { cos[i] = Math.cos(-2 * Math.PI * i / SIZE); sin[i] = Math.sin(-2 * Math.PI * i / SIZE); }
+        const reverse = new Uint16Array(SIZE);
+        for (let i = 0; i < SIZE; i++) { let r = 0; for (let b = 0; b < 12; b++) r |= ((i >> b) & 1) << (11 - b); reverse[i] = r; }
+        const first = Math.max(1, Math.round(SIZE * 28 / RATE)), last = Math.min(SIZE / 2, Math.round(SIZE * 3520 / RATE));
+        const note = new Uint8Array(last);
+        for (let i = first; i < last; i++) {
+            const octave = Math.log2((i * RATE / SIZE) / (440 / 16));
+            note[i] = Math.floor(12 * (octave - Math.floor(octave)));
+        }
+        const re = new Float64Array(SIZE), im = new Float64Array(SIZE), recent = [], rows = [];
+        const weights = [0.25, 0.75, 1, 0.75, 0.25];
+        for (let start = 0; start + SIZE <= samples.length; start += HOP) {
+            for (let i = 0; i < SIZE; i++) { re[reverse[i]] = samples[start + i] * window[i]; im[i] = 0; }
+            for (let size = 2; size <= SIZE; size *= 2) {
+                const half = size / 2, step = SIZE / size;
+                for (let i = 0; i < SIZE; i += size) {
+                    for (let j = 0; j < half; j++) {
+                        const a = i + j, b = a + half, w = j * step;
+                        const x = re[b] * cos[w] - im[b] * sin[w], y = re[b] * sin[w] + im[b] * cos[w];
+                        re[b] = re[a] - x; im[b] = im[a] - y;
+                        re[a] += x; im[a] += y;
+                    }
+                }
+            }
+            const chroma = new Float64Array(12);
+            for (let i = first; i < last; i++) chroma[note[i]] += re[i] * re[i] + im[i] * im[i];
+            recent.push(chroma);
+            if (recent.length < 5) continue;
+            const row = new Float64Array(12);
+            for (let k = 0; k < 5; k++) for (let b = 0; b < 12; b++) row[b] += recent[k][b] * weights[k];
+            recent.shift();
+            const norm = Math.sqrt(row.reduce((sum, v) => sum + v * v, 0));
+            for (let b = 0; b < 12; b++) row[b] = norm < 0.01 ? 0 : row[b] / norm;
+            rows.push(row);
+        }
+        // Integral image: sum[t][b] = everything before frame t and band b.
+        const sum = [new Float64Array(13)];
+        for (const row of rows) {
+            const next = new Float64Array(13), above = sum[sum.length - 1];
+            for (let b = 0, line = 0; b < 12; b++) { line += row[b]; next[b + 1] = above[b + 1] + line; }
+            sum.push(next);
+        }
+        const area = (x1, y1, x2, y2) => sum[x2][y2] - sum[x1][y2] - sum[x2][y1] + sum[x1][y1];
+        const prints = [];
+        for (let x = 0; x + 16 <= rows.length; x++) {
+            let bits = 0;
+            for (const [filter, y, h, w, t0, t1, t2] of CLASSIFIERS) {
+                const x2 = x + w, y2 = y + h, mx = x + (w >> 1), my = y + (h >> 1);
+                let a, b = 0;
+                if (filter === 0) a = area(x, y, x2, y2);
+                else if (filter === 1) { a = area(x, my, x2, y2); b = area(x, y, x2, my); }
+                else if (filter === 2) { a = area(mx, y, x2, y2); b = area(x, y, mx, y2); }
+                else if (filter === 3) {
+                    a = area(x, my, mx, y2) + area(mx, y, x2, my);
+                    b = area(x, y, mx, my) + area(mx, my, x2, y2);
+                } else if (filter === 4) {
+                    const third = Math.floor(h / 3);
+                    a = area(x, y + third, x2, y + 2 * third);
+                    b = area(x, y, x2, y + third) + area(x, y + 2 * third, x2, y2);
+                } else {
+                    const third = Math.floor(w / 3);
+                    a = area(x + third, y, x + 2 * third, y2);
+                    b = area(x, y, x + third, y2) + area(x + 2 * third, y, x2, y2);
+                }
+                const value = Math.log((1 + a) / (1 + b));
+                const level = value < t1 ? (value < t0 ? 0 : 1) : (value < t2 ? 2 : 3);
+                bits = ((bits << 2) | [0, 1, 3, 2][level]) >>> 0;
+            }
+            prints.push(bits);
+        }
+        return prints;
+    }
+
+    // Chromaprint's compressed, base64 form: what AcoustID takes.
+    function encode(prints) {
+        const gaps = [], large = [];
+        prints.forEach((print, i) => {
+            let x = (i ? print ^ prints[i - 1] : print) >>> 0, at = 1, last = 0;
+            for (; x; x >>>= 1, at++) {
+                if (!(x & 1)) continue;
+                const gap = at - last;
+                if (gap >= 7) { gaps.push(7); large.push(gap - 7); } else gaps.push(gap);
+                last = at;
+            }
+            gaps.push(0);
+        });
+        const out = [1, (prints.length >> 16) & 255, (prints.length >> 8) & 255, prints.length & 255];
+        for (const [values, width] of [[gaps, 3], [large, 5]]) {
+            let held = 0, count = 0;
+            for (const value of values) {
+                held |= value << count;
+                count += width;
+                while (count >= 8) { out.push(held & 255); held >>= 8; count -= 8; }
+            }
+            if (count) out.push(held & 255);
+        }
+        return btoa(String.fromCharCode(...out.slice(0, 4)) + out.slice(4).reduce((text, b) => text + String.fromCharCode(b), ''))
+            .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    // The fingerprint of one audio file: { duration, fingerprint }.
+    async function of(file) {
+        const buffer = await file.arrayBuffer();
+        let audio = alac(buffer, SECONDS + 1);
+        if (!audio) {
+            const context = new OfflineAudioContext(1, 1, 44100);
+            const decoded = await context.decodeAudioData(buffer);
+            audio = { rate: decoded.sampleRate, length: decoded.duration,
+                channels: Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i)) };
+        }
+        const prints = raw(downsample(audio.channels, audio.rate, SECONDS));
+        if (!prints.length) throw new Error('too short to fingerprint');
+        return { duration: Math.round(audio.length), fingerprint: encode(prints) };
+    }
+    return { of };
+})();
 
 // ---------------------------------------------------------------------------
 // Mixed-script words: Latin letters inside Cyrillic words (and the reverse),

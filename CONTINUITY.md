@@ -434,3 +434,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - USER RULE: the duplicate edit check covers every edit.
 - Release editor keeps its dialog; ToolBox tools (disambiguation, video, mixed letters, ISRCs, track lengths, alias, mass merge) skip what is already open; site forms (edit, add alias, annotation, remove, relationships, merge) say "Already pending: edit #..." beside the button, a second press sends.
 - Checked with nothing sent: merge page, artist edit, release relationship editor (simulated staged row), edit preview comparison. NOT RUN: a real submit, add-alias/annotation/remove forms, cover art, entity edit-page relationship changes.
+
+## 2026-12-13 - v1.0.214 Match by AcoustID - Under construction ⚠️
+- Recordings tab: "AcoustID" button. Asks once for an AcoustID application key, then a folder; fingerprints the audio files in the page (Apple Lossless decoded by the script, other formats by the browser) and links the recordings AcoustID returns. Unclear cases get numbered links.
+- Checked: fingerprints agree with Picard's fpcalc (0.01-0.06 % bit difference) on 9 ALAC files; release editor run with lookup answers built from real AcoustID data matched 4 of 9, nothing sent.
+- NOT RUN: a lookup with a real key, the native folder dialog, real Tampermonkey, Firefox, a submitted release.
