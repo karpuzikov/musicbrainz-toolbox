@@ -473,3 +473,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-13 - v1.0.221 sidebar cover art - Under construction ⚠️
 - Release sidebar: the "No front cover image" box is hidden; "No images available." becomes an "Add cover art" link.
 - NOT RUN: real Tampermonkey.
+
+## 2026-12-13 - v1.0.222 Add cover art tab - Under construction ⚠️
+- The release tab says "Add cover art" only when the release has no images (before: also when none was marked Front).
+- NOT RUN: real Tampermonkey.
