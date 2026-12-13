@@ -465,3 +465,11 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-13 - v1.0.219 unlinked rows as a stripe - Under construction ⚠️
 - Unlinked rows on the Recordings tab (both matchers) are marked by a 4 px orange stripe, no longer a solid orange fill.
 - NOT RUN: the changed style on a page.
+
+## 2026-12-13 - v1.0.220 edit note order - Under construction ⚠️
+- mbtbNote keeps "Script:" lines at the end of the note.
+- Adding a release: no "Release artist set to ..." line; with a disc ID the note starts "Release added additionally with Disc ID: <link>".
+
+## 2026-12-13 - v1.0.221 sidebar cover art - Under construction ⚠️
+- Release sidebar: the "No front cover image" box is hidden; "No images available." becomes an "Add cover art" link.
+- NOT RUN: real Tampermonkey.

@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.219
+// @version      1.0.221
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -120,8 +120,15 @@ if (!/(?:^|[.])(?:beatport|bptoptracker)[.]com$/i.test(location.hostname)) {
 function mbtbNote(current, what, url) {
     const note = String(current || '').trimEnd();
     if (note.includes(what)) return note;
-    const addition = note.includes(url) ? what : `${what}\nScript: ${url}`;
-    return note ? `${note}\n\n${addition}` : addition;
+    // "Script:" lines always close the note: the new text goes above them.
+    const lines = note.split('\n');
+    const isScript = line => /^Script: \S+$/.test(line.trim());
+    const scripts = lines.filter(isScript);
+    const body = lines.filter(line => !isScript(line)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!scripts.some(line => line.includes(url)) && !body.includes(url) && !what.includes(url)) {
+        scripts.push(`Script: ${url}`);
+    }
+    return [[body, what].filter(Boolean).join('\n\n'), ...scripts].join('\n');
 }
 
 // ToolBox UI: two lines of tabs under the page title. The first line is the
@@ -23171,6 +23178,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 const cleaned = noted && current.includes(noted)
                     ? current.replace(`${noted}
 Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : current;
+                // On a new release nothing is being changed: no line about it.
+                if (/^\/release\/add\/?$/.test(location.pathname)) return;
                 editor.rootField.editNote(mbtbNote(cleaned, what, SCRIPT));
                 noted = what;
             } catch (error) {
@@ -27253,6 +27262,56 @@ const mbtbTicks = (() => {
         if (missing.length) offer(key, missing);
         else forget(key);
     })().catch(error => console.warn('[MusicBrainz ToolBox] AcoustID submission not offered', error));
+})();
+
+// ---------------------------------------------------------------------------
+// Adding a release with a disc ID: the edit note starts by saying so.
+(() => {
+    if (!MBTB_ON_MB || !/^\/release\/add\/?$/.test(location.pathname)) return;
+    let added = '';
+    new MutationObserver(() => {
+        // The "Add disc ID" preview on the Edit note tab.
+        const ids = [...new Set([...document.querySelectorAll('#edit-note a[href*="/cdtoc/"]')]
+            .map(link => /\/cdtoc\/([^/?#]+)/.exec(link.getAttribute('href'))?.[1]).filter(Boolean))];
+        const editor = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).MB?.releaseEditor;
+        if (!ids.length || ids.join() === added || !editor?.rootField) return;
+        added = ids.join();
+        const line = `Release added additionally with Disc ID${ids.length > 1 ? 's' : ''}: ` +
+            ids.map(id => `${location.origin}/cdtoc/${id}`).join(', ');
+        const note = String(editor.rootField.editNote() || '').replace(/^Release added additionally with Disc IDs?: .*\n*/m, '').trim();
+        editor.rootField.editNote(note ? `${line}\n\n${note}` : line);
+        if (!editor.rootField.editNote().includes(MBTB_SCRIPT_URL)) {
+            editor.rootField.editNote(`${editor.rootField.editNote()}\nScript: ${MBTB_SCRIPT_URL}`);
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+})();
+
+// ---------------------------------------------------------------------------
+// Release sidebar cover art: no "No front cover image" box; a release with no
+// images at all offers "Add cover art" instead of "No images available."
+(() => {
+    if (!MBTB_ON_MB) return;
+    const gid = /^\/release\/([0-9a-f-]{36})(?:\/|$)/i.exec(location.pathname)?.[1];
+    if (!gid) return;
+    const tidy = () => {
+        const box = document.querySelector('#sidebar .cover-art');
+        const note = box?.querySelector('.cover-art-note');
+        if (!note) return;
+        // The site's own nodes are only hidden: it may redraw them.
+        if (note.querySelector(`a[href$="/release/${gid}/cover-art"]`) && /^No front cover/.test(note.textContent)) {
+            box.style.display = 'none';
+        } else if (note.textContent.trim() === 'No images available.' && !box.querySelector('.mbtb-add-art')) {
+            note.style.display = 'none';
+            const link = document.createElement('a');
+            link.className = 'mbtb-add-art';
+            link.href = `/release/${gid}/add-cover-art`;
+            link.textContent = 'Add cover art';
+            box.append(link);
+        }
+    };
+    tidy();
+    // The front image note appears only after the image fails to load.
+    new MutationObserver(tidy).observe(document.body, { childList: true, subtree: true });
 })();
 
 // ---------------------------------------------------------------------------
