@@ -510,3 +510,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-14 - v1.0.230 edit note for removing ticked cover art - Under construction ⚠️
 - First press of Remove shows an optional edit note field (the Move controls hide); second press or Enter removes, Esc cancels.
 - NOT RUN: real Tampermonkey, a real removal.
+
+## 2026-12-14 - v1.0.231 Match by AcoustID reads disc images - Under construction ⚠️
+- A folder may hold: a whole-disc FLAC/WAV/M4A/MP3 with a CUE (or a CUE inside the FLAC; FLAC/WAV also without any, cut by the release's track lengths), BIN/CUE, or ISO files with audio files inside.
+- Not readable: APE, WavPack, DVD/SACD ISO.
+- NOT RUN: real Tampermonkey, a real rip, the button in the release editor, Apple Lossless and MP3 images.
