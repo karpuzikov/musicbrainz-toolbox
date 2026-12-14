@@ -502,3 +502,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-14 - v1.0.228 remove ticked cover art - Under construction ⚠️
 - Cover art tab: tick boxes have no text; new Remove button (press twice) enters removal edits for the ticked images. Move is unchanged.
 - NOT RUN: real Tampermonkey, a real removal.
+
+## 2026-12-14 - v1.0.229 Cover art tab alignment - Under construction ⚠️
+- Tick boxes, "All", Remove, the target field and Move are centred on one line with even gaps.
+- NOT RUN: real Tampermonkey, the user's dark theme.
