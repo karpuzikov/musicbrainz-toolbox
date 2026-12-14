@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.229
+// @version      1.0.230
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27337,7 +27337,7 @@ const mbtbTicks = (() => {
 
 // ---------------------------------------------------------------------------
 // Move or remove cover art, from a release's Cover art tab: tick images, then
-// press Remove twice, or give the target release and press Move twice. A moved
+// press Remove twice (an edit note can be typed in between), or give the target release and press Move twice. A moved
 // image is uploaded to the target (the original file, same types and comment)
 // the way the site's uploader does it, and only then is its removal from this
 // release entered.
@@ -27424,12 +27424,12 @@ const mbtbTicks = (() => {
     }
 
     // True when entered now, false when an open edit already removes it.
-    async function remove(id, what) {
+    async function remove(id, what, note = '') {
         const open = await mbtbOpenEdits(`release/${source}`);
         if (open.some(edit => /remove/i.test(edit.kind) && edit.links.some(link => link.includes(id)))) return false;
         const response = await mbtbAnswer(`/release/${source}/remove-cover-art/${id}`, {
             method: 'POST',
-            body: new URLSearchParams({ 'confirm.edit_note': mbtbNote('', what, MBTB_SCRIPT_URL) }),
+            body: new URLSearchParams({ 'confirm.edit_note': mbtbNote(note, what, MBTB_SCRIPT_URL) }),
         });
         if (!response.ok || !response.redirected) throw new Error('the removal was not entered');
         return true;
@@ -27467,13 +27467,13 @@ const mbtbTicks = (() => {
             mbtbEl('a', { href: `/release/${target}/cover-art` }, 'the target'), '.');
     }
 
-    async function drop(selected, status) {
+    async function drop(selected, status, note) {
         let removed = 0;
         for (const [i, box] of selected.entries()) {
             const id = artId(box);
             status.textContent = `Removing ${i + 1}/${selected.length}…`;
             try {
-                const entered = await remove(id, `Removed this cover art (image ${id}) from ${releaseUrl(source)}/cover-art.`);
+                const entered = await remove(id, `Removed this cover art (image ${id}) from ${releaseUrl(source)}/cover-art.`, note);
                 box.querySelector('.mbtb-move-pick').checked = false;
                 mark(box, true, entered ? 'Removal edit entered' : 'Removal already pending');
                 removed++;
@@ -27494,6 +27494,12 @@ const mbtbTicks = (() => {
             status.textContent = '';
         } });
         const status = mbtbEl('span', { className: 'mbtb-move-status', role: 'status' });
+        // Shown between the two presses of Remove, in place of the Move controls.
+        const why = mbtbEl('input', { type: 'text', hidden: true, placeholder: 'Edit note for the removal (optional)' });
+        why.addEventListener('keydown', event => {
+            if (event.key === 'Enter') { event.preventDefault(); removeButton.click(); }
+            else if (event.key === 'Escape') { disarm(); status.textContent = ''; }
+        });
         const button = mbtbIconButton('tick', 'Move', 'Move the ticked images: add them to the target, then remove them here', async () => {
             if (busy) return;
             const target = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.exec(input.value)?.[0].toLowerCase();
@@ -27536,14 +27542,17 @@ const mbtbTicks = (() => {
                 disarm();
                 armed = want;
                 mbtbWord(removeButton, `Remove ${selected.length}?`);
+                why.hidden = false;
+                input.hidden = button.hidden = true;
                 status.textContent = 'press again';
+                why.focus();
                 return;
             }
             disarm();
             busy = true;
             button.disabled = removeButton.disabled = true;
             try {
-                await drop(selected, status);
+                await drop(selected, status, why.value.trim());
             } finally {
                 busy = false;
                 button.disabled = removeButton.disabled = false;
@@ -27553,6 +27562,8 @@ const mbtbTicks = (() => {
             armed = '';
             mbtbWord(button, 'Move');
             mbtbWord(removeButton, 'Remove');
+            why.hidden = true;
+            input.hidden = button.hidden = false;
         }
         // Changing the ticks calls off a pending second press.
         document.addEventListener('change', event => {
@@ -27560,7 +27571,7 @@ const mbtbTicks = (() => {
         });
         input.addEventListener('input', () => { disarm(); status.textContent = ''; });
         heading.append(mbtbEl('span', { className: 'mbtb-move-art' },
-            mbtbEl('label', {}, all, ' All'), removeButton, input, button, status));
+            mbtbEl('label', {}, all, ' All'), removeButton, why, input, button, status));
     }
 
     function attach() {
@@ -27573,6 +27584,7 @@ const mbtbTicks = (() => {
                 .mbtb-move-art input[type="checkbox"] { margin: 0; }
                 .mbtb-move-art input[type="text"] { width: 24em; height: 20px; box-sizing: border-box; margin: 0; }
                 .mbtb-move-art button.styled-button.mbtb-mini { margin: 0; }
+                .mbtb-move-art [hidden] { display: none; }
                 /* The site floats its buttons, which leaves anything else in the row too high. */
                 .artwork-cont div.buttons { display: inline-flex; align-items: center; }
                 .artwork-cont .buttons .mbtb-move-pick { margin: 0; }

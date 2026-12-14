@@ -506,3 +506,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-14 - v1.0.229 Cover art tab alignment - Under construction ⚠️
 - Tick boxes, "All", Remove, the target field and Move are centred on one line with even gaps.
 - NOT RUN: real Tampermonkey, the user's dark theme.
+
+## 2026-12-14 - v1.0.230 edit note for removing ticked cover art - Under construction ⚠️
+- First press of Remove shows an optional edit note field (the Move controls hide); second press or Enter removes, Esc cancels.
+- NOT RUN: real Tampermonkey, a real removal.
