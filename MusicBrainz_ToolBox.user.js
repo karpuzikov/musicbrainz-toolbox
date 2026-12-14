@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.228
+// @version      1.0.229
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27568,10 +27568,14 @@ const mbtbTicks = (() => {
         if (!heading || !boxes().length) return;
         if (!document.getElementById('mbtb-move-art-style')) {
             document.head.append(mbtbEl('style', { id: 'mbtb-move-art-style' }, `
-                .mbtb-move-art { margin-left: 1em; font-size: 12px; font-weight: normal; color: initial; vertical-align: middle; }
-                .mbtb-move-art > * { margin-right: .5em; vertical-align: middle; }
-                .mbtb-move-art input[type="text"] { width: 24em; }
-                .artwork-cont .buttons .mbtb-move-pick { margin-left: .5em; vertical-align: middle; }
+                .mbtb-move-art { display: inline-flex; align-items: center; gap: 8px; margin-left: 1em; font-size: 12px; font-weight: normal; color: initial; vertical-align: middle; }
+                .mbtb-move-art label { display: inline-flex; align-items: center; gap: 4px; line-height: 1; }
+                .mbtb-move-art input[type="checkbox"] { margin: 0; }
+                .mbtb-move-art input[type="text"] { width: 24em; height: 20px; box-sizing: border-box; margin: 0; }
+                .mbtb-move-art button.styled-button.mbtb-mini { margin: 0; }
+                /* The site floats its buttons, which leaves anything else in the row too high. */
+                .artwork-cont div.buttons { display: inline-flex; align-items: center; }
+                .artwork-cont .buttons .mbtb-move-pick { margin: 0; }
                 .mbtb-move-mark { margin-left: .5em; }`));
         }
         for (const box of boxes()) {
