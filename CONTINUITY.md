@@ -515,3 +515,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - A folder may hold: a whole-disc FLAC/WAV/M4A/MP3 with a CUE (or a CUE inside the FLAC; FLAC/WAV also without any, cut by the release's track lengths), BIN/CUE, or ISO files with audio files inside.
 - Not readable: APE, WavPack, DVD/SACD ISO.
 - NOT RUN: real Tampermonkey, a real rip, the button in the release editor, Apple Lossless and MP3 images.
+
+## 2026-12-14 - v1.0.232 Auto reorder cover art - Under construction ⚠️
+- Reorder page: boxes grow to fit the size line, so the arrows show again.
+- Cover art tab: "Auto reorder cover art" opens the reorder page sorted by type, with an edit note; Enter edit is left to the user.
+- NOT RUN: real Tampermonkey, a real edit, the real logged-in page (tested on its markup rebuilt from the server template).

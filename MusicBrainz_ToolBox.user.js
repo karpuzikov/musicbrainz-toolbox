@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.231
+// @version      1.0.232
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23497,6 +23497,85 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 })();
 
 
+// The order cover art is sorted into, by type IDs: Front, Front + Obi, Obi,
+// Back + Obi, Back, Spine, Medium, Matrix/Runout, Booklet + Front, Booklet,
+// Poster, Tray, then everything else.
+function mbtbArtRank(ticked) {
+    const has = (...ids) => ids.every(id => ticked.has(id));
+    const order = [
+        has('1') && !has('3') && !has('5'), has('1', '5') && !has('3'),
+        has('5') && !has('2'), has('2', '5'), has('2'), has('6'), has('4'), has('15'),
+        has('3', '1'), has('3'), has('11'), has('9'),
+    ];
+    const at = order.indexOf(true);
+    return at < 0 ? order.length : at;
+}
+
+// "Auto reorder cover art", beside "Reorder cover art" on a release's Cover art
+// tab: opens the reorder page with the images already put in the order above.
+// Nothing is entered until Enter edit is pressed. The page's boxes also grow to
+// fit the size line under each image, which used to push the arrows out of sight.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const [, gid, page] = /^\/release\/([0-9a-f-]{36})\/(cover-art|reorder-cover-art)\/?$/i.exec(location.pathname) || [];
+    if (!gid) return;
+    if (page === 'cover-art') {
+        const attach = () => {
+            const link = document.querySelector('#content .buttons a[href$="/reorder-cover-art"]');
+            if (!link || link.parentElement.querySelector('.mbtb-auto-order')) return;
+            link.after(mbtbEl('a', { className: 'mbtb-auto-order', href: `${link.getAttribute('href')}#mbtb-auto`,
+                title: 'Open the reorder page with the images sorted by type' }, 'Auto reorder cover art'));
+        };
+        attach();
+        new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
+        return;
+    }
+    document.head.append(mbtbEl('style', {}, `
+        #reorder-cover-art div.image-position { display: flex; flex-wrap: wrap; align-items: stretch; }
+        #reorder-cover-art div.thumb-position { height: auto; display: flex; flex-direction: column; justify-content: space-between; }`));
+    if (location.hash !== '#mbtb-auto') return;
+
+    const TYPES = { Front: '1', Back: '2', Booklet: '3', Medium: '4', Obi: '5', Spine: '6', Tray: '9', Poster: '11', 'Matrix/Runout': '15' };
+    const images = () => new Promise(resolve => {
+        const attempt = () => GM_xmlhttpRequest({ method: 'GET', url: `https://coverartarchive.org/release/${gid}`, timeout: 60000,
+            onload: response => {
+                if (response.status === 200) resolve(JSON.parse(response.responseText).images);
+                else if (response.status === 404) resolve([]);
+                else setTimeout(attempt, 1000);
+            },
+            onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+        attempt();
+    });
+    const form = document.getElementById('reorder-cover-art');
+    const boxes = () => [...form.querySelectorAll('.image-position .thumb-position')];
+    const status = mbtbEl('span', { role: 'status',
+        style: 'margin-left: 1em; font-size: 12px; font-weight: normal; vertical-align: middle;' }, 'Sorting…');
+    document.querySelector('#content h2')?.append(status);
+    images().then(list => {
+        const ranks = new Map(list.map(image => [String(image.id), mbtbArtRank(new Set(image.types.map(name => TYPES[name])))]));
+        // An image the archive does not list yet goes last.
+        const rank = box => ranks.get(box.querySelector('input.id').value) ?? 99;
+        const before = boxes().map(box => box.querySelector('input.id').value).join();
+        // Moved with the page's own arrows, one step at a time.
+        for (let step = boxes().length ** 2; step > 0; step--) {
+            const now = boxes();
+            const i = now.findIndex((box, at) => at && rank(now[at - 1]) > rank(box));
+            if (i < 0) break;
+            now[i].querySelector('button.left').click();
+        }
+        if (boxes().map(box => box.querySelector('input.id').value).join() === before) {
+            status.textContent = 'Already in order.';
+            return;
+        }
+        const note = form.querySelector('textarea[name$="edit_note"]');
+        if (note) {
+            note.value = mbtbNote(note.value, 'Sorted the cover art by type: Front, Obi, Back, Spine, Medium, Matrix/Runout, Booklet, Poster, Tray, others.', MBTB_SCRIPT_URL);
+            note.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        status.textContent = 'Sorted by type. Check it, then press Enter edit.';
+    });
+})();
+
 // Add cover art: the queued images sort themselves by type whenever a type is
 // ticked or unticked: Front, Front + Obi, Obi, Back + Obi, Back, Spine, Medium,
 // Matrix/Runout, Booklet + Front, Booklet, Poster, Tray, then everything else.
@@ -23505,19 +23584,9 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
     if (!/^\/release\/[0-9a-f-]{36}\/add-cover-art\/?$/i.test(location.pathname)) return;
     const rows = () => [...document.querySelectorAll('tbody[data-bind="foreach: files_to_upload"] > tr')];
-    const rank = row => {
-        // Type IDs, as on the page's checkboxes.
-        const ticked = new Set([...row.querySelectorAll('ul.cover-art-type-checkboxes input:checked')]
-            .map(box => box.value));
-        const has = (...ids) => ids.every(id => ticked.has(id));
-        const order = [
-            has('1') && !has('3') && !has('5'), has('1', '5') && !has('3'),
-            has('5') && !has('2'), has('2', '5'), has('2'), has('6'), has('4'), has('15'),
-            has('3', '1'), has('3'), has('11'), has('9'),
-        ];
-        const at = order.indexOf(true);
-        return at < 0 ? order.length : at;
-    };
+    // Type IDs, as on the page's checkboxes.
+    const rank = row => mbtbArtRank(new Set([...row.querySelectorAll('ul.cover-art-type-checkboxes input:checked')]
+        .map(box => box.value)));
     function sort() {
         // Moved with the page's own arrows, one step at a time.
         for (let step = rows().length ** 2; step > 0; step--) {
