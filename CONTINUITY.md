@@ -498,3 +498,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-13 - v1.0.227 AcoustIDs column no longer stays empty - Under construction ⚠️
 - An empty AcoustID answer was cached for a week, so IDs submitted afterwards never showed. Empty answers are now asked for again.
 - NOT RUN: real Tampermonkey.
+
+## 2026-12-14 - v1.0.228 remove ticked cover art - Under construction ⚠️
+- Cover art tab: tick boxes have no text; new Remove button (press twice) enters removal edits for the ticked images. Move is unchanged.
+- NOT RUN: real Tampermonkey, a real removal.
