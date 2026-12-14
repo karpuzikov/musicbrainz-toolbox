@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.230
+// @version      1.0.231
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -8734,7 +8734,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         // ---- Match by AcoustID: fingerprint the audio files in a folder, ask
         // acoustid.org which recordings have them, link those.
         const ACOUSTID_KEY = 'acoustid-api-key';
-        const AUDIO_FILE = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac)$/i;
 
         // Audio files of a folder chosen on this computer, in path order. null = cancelled.
         async function pickAudioFiles() {
@@ -8750,7 +8749,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 const walk = async (directory, path) => {
                     for await (const entry of directory.values()) {
                         if (entry.kind === 'directory') await walk(entry, `${path}${entry.name}/`);
-                        else if (AUDIO_FILE.test(entry.name)) found.push([path + entry.name, await entry.getFile()]);
+                        else if (mbtbDiscImage.wanted(entry.name)) found.push([path + entry.name, await entry.getFile()]);
                     }
                 };
                 await walk(folder, '');
@@ -8762,9 +8761,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     input.click();
                 });
                 if (!files) return null;
-                for (const file of files) if (AUDIO_FILE.test(file.name)) found.push([file.webkitRelativePath || file.name, file]);
+                for (const file of files) if (mbtbDiscImage.wanted(file.name)) found.push([file.webkitRelativePath || file.name, file]);
             }
-            return found.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(entry => entry[1]);
+            return found;
         }
 
         // Which file belongs to which track: in order when the counts and
@@ -8882,15 +8881,19 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             stop.hidden = false;
             let matched = 0, review = 0;
             try {
+                status.textContent = 'Opening…';
+                files = await mbtbDiscImage.expand(files, rows.map(row => (readTrack(row).length || 0) / 1000));
+                if (!files.length) throw new Error('No audio in that folder.');
                 const read = [];
                 let next = 0, done = 0;
                 status.textContent = `Reading files 0/${files.length}`;
                 // Several at once, each in its own worker.
-                await Promise.all(Array.from({ length: Math.min(files.length, navigator.hardwareConcurrency || 4, 6) }, async () => {
+                const workers = files.some(item => item.part) ? 2 : Math.min(files.length, navigator.hardwareConcurrency || 4, 6);
+                await Promise.all(Array.from({ length: workers }, async () => {
                     while (next < files.length && !stopRequested) {
                         const i = next++;
                         try {
-                            read[i] = { ...await mbtbFingerprint.of(files[i]), name: files[i].name };
+                            read[i] = { ...await mbtbFingerprint.of(files[i].file, files[i].part), name: files[i].name };
                         } catch (error) {
                             console.warn('[MusicBrainz ToolBox] unreadable audio file', files[i].name, error);
                         }
@@ -24889,7 +24892,7 @@ function engine() {
     const RATE = 11025, SECONDS = 120;
 
     // ---- Apple Lossless in an MP4 file: { rate, length, channels: [Float32Array] } or null.
-    function alac(buffer, seconds) {
+    function alac(buffer, seconds, from = 0, to = Infinity) {
         const bytes = new Uint8Array(buffer), view = new DataView(buffer);
         const type = at => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
         function* boxes(from, to) {
@@ -24934,7 +24937,8 @@ function engine() {
             runs.push([view.getUint32(stsc.from + 8 + i * 12) - 1, view.getUint32(stsc.from + 12 + i * 12)]);
         }
 
-        const wanted = Math.min(count * frameLength, Math.ceil(seconds * rate) + frameLength);
+        const first = Math.round(from * rate), skipped = Math.floor(first / frameLength), lead = first - skipped * frameLength;
+        const wanted = Math.min((count - skipped) * frameLength, Math.ceil(seconds * rate) + lead + frameLength);
         const out = Array.from({ length: channelCount }, () => new Float32Array(wanted));
         const scale = 1 / 2 ** (depth - 1);
         let position = 0; // in bits
@@ -25060,6 +25064,7 @@ function engine() {
             for (let s = 0; s < runs[run][1] && filled < wanted && sample < count; s++, sample++) {
                 position = (at * 8) | 0;
                 at += sizeOf(sample);
+                if (sample < skipped) continue;
                 let channel = 0, n = 0;
                 while (position < at * 8) {
                     const tag = read(3);
@@ -25075,7 +25080,8 @@ function engine() {
                 filled += n;
             }
         }
-        return { rate, length: count * frameLength / rate, channels: out.map(c => c.subarray(0, Math.min(filled, wanted))) };
+        return { rate, length: Math.min(to, count * frameLength / rate) - from,
+            channels: out.map(c => c.subarray(lead, Math.min(filled, wanted))) };
     }
 
     // ---- 11025 Hz mono 16-bit, the fingerprint's input.
@@ -25229,7 +25235,7 @@ function engine() {
 
     onmessage = ({ data }) => {
         try {
-            const audio = data.channels ? data : alac(data.buffer, SECONDS + 1);
+            const audio = data.channels ? data : alac(data.buffer, SECONDS + 1, data.from || 0, data.to ?? Infinity);
             if (!audio) { postMessage({ other: true }); return; }
             const prints = raw(downsample(audio.channels, audio.rate, SECONDS));
             if (!prints.length) throw new Error('too short to fingerprint');
@@ -25239,30 +25245,333 @@ function engine() {
         }
     };
 }
-    // The fingerprint of one audio file: { duration, fingerprint }.
-    async function of(file) {
+    // ---- Parts of a disc image.
+    const CUT = 122; // seconds: the fingerprint looks at the first 120
+    const part = (file, from, to) => file.slice(from, to).arrayBuffer().then(buffer => new Uint8Array(buffer));
+    async function wavInfo(file) {
+        const head = await part(file, 0, 12);
+        if (String.fromCharCode(...head.subarray(8, 12)) !== 'WAVE') return null;
+        let info = null;
+        for (let at = 12; at + 8 <= file.size;) {
+            const chunk = await part(file, at, at + 32), view = new DataView(chunk.buffer);
+            const id = String.fromCharCode(...chunk.subarray(0, 4)), size = view.getUint32(4, true);
+            if (id === 'fmt ') info = { format: view.getUint16(8, true), channels: view.getUint16(10, true),
+                rate: view.getUint32(12, true), align: view.getUint16(20, true), bits: view.getUint16(22, true) };
+            if (id === 'data' && info) return { ...info, at: at + 8, size: Math.min(size, file.size - at - 8) };
+            at += 8 + size + (size & 1);
+        }
+        return null;
+    }
+    // Uncompressed audio: only the stretch needed is read.
+    async function pcm(file, info, from, to) {
+        const { at, size, rate, channels, align, bits } = info, width = bits / 8;
+        const total = size / align / rate, end = Math.min(to, total);
+        const first = Math.round(from * rate), count = Math.max(0, Math.round(Math.min(end, from + CUT) * rate) - first);
+        const bytes = await part(file, at + first * align, at + (first + count) * align);
+        const view = new DataView(bytes.buffer), frames = Math.floor(bytes.length / align);
+        const data = Array.from({ length: channels }, (_, c) => {
+            const out = new Float32Array(frames);
+            for (let i = 0; i < frames; i++) {
+                const o = i * align + c * width;
+                out[i] = width === 2 ? view.getInt16(o, true) / 32768
+                    : width === 3 ? ((view.getUint8(o) | view.getUint8(o + 1) << 8 | view.getInt8(o + 2) << 16) / 8388608)
+                        : info.format === 3 ? view.getFloat32(o, true) : view.getInt32(o, true) / 2147483648;
+            }
+            return out;
+        });
+        return { rate, length: end - from, channels: data };
+    }
+    async function flacInfo(file) {
+        const tag = await part(file, 0, 10);
+        let at = String.fromCharCode(...tag.subarray(0, 3)) === 'ID3'
+            ? 10 + (tag[6] << 21 | tag[7] << 14 | tag[8] << 7 | tag[9]) : 0;
+        if (String.fromCharCode(...await part(file, at, at + 4)) !== 'fLaC') return null;
+        at += 4;
+        let stream = null, comments = null;
+        for (let last = false; !last && at + 4 <= file.size;) {
+            const head = await part(file, at, at + 4), type = head[0] & 127, size = head[1] << 16 | head[2] << 8 | head[3];
+            last = head[0] > 127;
+            if (type === 0) stream = await part(file, at + 4, at + 38);
+            if (type === 4) comments = [at + 4, size];
+            at += 4 + size;
+        }
+        if (!stream) return null;
+        return { stream, comments, audio: at, block: stream[0] << 8 | stream[1],
+            rate: stream[10] << 12 | stream[11] << 4 | stream[12] >> 4,
+            total: (stream[13] & 15) * 4294967296 + new DataView(stream.buffer).getUint32(14) };
+    }
+    // The first frame header at or after byte "from": { at, sample }, or null.
+    async function flacFrame(file, info, from) {
+        for (let base = from; base < file.size; base += 65536) {
+            const data = await part(file, base, base + 65536 + 32);
+            for (let i = 0; i < data.length - 6 && i < 65536; i++) {
+                if (data[i] !== 0xff || (data[i + 1] & 0xfe) !== 0xf8) continue;
+                const size = data[i + 2] >> 4, rate = data[i + 2] & 15;
+                if (!size || rate === 15 || (data[i + 3] >> 4) > 10 || (data[i + 3] & 1)) continue;
+                let at = i + 4, number = data[at++], extra = 0;
+                while (number & (0x80 >> extra)) extra++;
+                if (extra === 1) continue;
+                if (extra) number &= 0x7f >> extra;
+                for (let k = 1; k < extra; k++) number = number * 64 + (data[at++] & 63);
+                at += size === 6 ? 1 : size === 7 ? 2 : 0;
+                at += rate === 12 ? 1 : rate > 12 ? 2 : 0;
+                let crc = 0;
+                for (let k = i; k < at; k++) {
+                    crc ^= data[k];
+                    for (let b = 0; b < 8; b++) crc = (crc << 1 ^ (crc & 128 ? 7 : 0)) & 255;
+                }
+                if (crc === data[at]) return { at: base + i, sample: data[i + 1] & 1 ? number : number * info.block };
+            }
+        }
+        return null;
+    }
+    // The last frame starting at or before a sample.
+    async function flacSeek(file, info, sample) {
+        let low = info.audio, high = file.size;
+        while (high - low > 65536) {
+            const middle = Math.floor((low + high) / 2), frame = await flacFrame(file, info, middle);
+            if (frame && frame.sample <= sample) low = frame.at; else high = middle;
+        }
+        let best = await flacFrame(file, info, low);
+        for (;;) {
+            const next = best && await flacFrame(file, info, best.at + 2);
+            if (!next || next.sample > sample) return best;
+            best = next;
+        }
+    }
+    // A small FLAC of just that stretch: { blob, skip (s) }.
+    async function flacCut(file, info, from, to) {
+        const first = await flacSeek(file, info, Math.round(from * info.rate));
+        if (!first) throw new Error('no audio there');
+        const stop = Math.min(to, from + CUT) * info.rate;
+        const last = stop < info.total ? await flacSeek(file, info, Math.round(stop)) : null;
+        const after = last && await flacFrame(file, info, last.at + 2);
+        const stream = info.stream.slice();
+        stream[13] &= 0xf0;           // length unknown
+        stream.fill(0, 14);           // and so is the checksum
+        const blob = new Blob(['fLaC', new Uint8Array([0x80, 0, 0, 34]), stream,
+            file.slice(first.at, after ? after.at : file.size)]);
+        return { blob, skip: from - first.sample / info.rate };
+    }
+    // Decoded once per file, however many tracks are cut from it.
+    const decodedFiles = new WeakMap();
+    async function decode(blob) {
+        const context = new OfflineAudioContext(1, 1, 44100);
+        return context.decodeAudioData(await blob.arrayBuffer());
+    }
+    const slice = (decoded, from, to) => ({ rate: decoded.sampleRate, length: Math.min(to, decoded.duration) - from,
+        channels: Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i)
+            .slice(Math.round(from * decoded.sampleRate), Math.round(Math.min(to, from + CUT) * decoded.sampleRate))) });
+
+    // The fingerprint of one audio file, or of a part of it: { duration, fingerprint }.
+    async function of(file, range) {
         const source = URL.createObjectURL(new Blob([`(${engine})()`], { type: 'text/javascript' }));
         const worker = new Worker(source);
         const ask = (message, transfer) => new Promise((resolve, reject) => {
             worker.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data));
             worker.onerror = event => reject(new Error(event.message || 'the fingerprint worker did not start'));
-            worker.postMessage(message, transfer);
+            worker.postMessage(message, transfer || (message.channels || []).map(channel => channel.buffer));
         });
         try {
-            const buffer = await file.arrayBuffer();
-            const result = await ask({ buffer }, [buffer]);
-            if (!result.other) return result;
-            // Not Apple Lossless: the browser decodes it (only possible here).
-            const context = new OfflineAudioContext(1, 1, 44100);
-            const decoded = await context.decodeAudioData(await file.arrayBuffer());
-            return await ask({ rate: decoded.sampleRate, length: decoded.duration,
-                channels: Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i)) });
+            const name = file.name || '';
+            if (/\.bin$/i.test(name)) { // raw CD audio
+                return await ask(await pcm(file, { at: 0, size: file.size, rate: 44100, channels: 2, align: 4, bits: 16 },
+                    range?.from || 0, range?.to ?? Infinity));
+            }
+            if (range) {
+                const { from, to } = range;
+                const wav = /\.wav$/i.test(name) && await wavInfo(file);
+                if (wav) return await ask(await pcm(file, wav, from, to));
+                const flac = /\.flac$/i.test(name) && await flacInfo(file);
+                if (flac) {
+                    const end = Math.min(to, flac.total / flac.rate || to);
+                    const { blob, skip } = await flacCut(file, flac, from, end);
+                    const audio = slice(await decode(blob), skip, skip + Math.min(CUT, end - from));
+                    return await ask({ ...audio, length: end - from });
+                }
+            }
+            if (/\.(m4a|mp4)$/i.test(name)) {
+                const buffer = await file.arrayBuffer();
+                const result = await ask({ buffer, from: range?.from, to: range?.to }, [buffer]);
+                if (!result.other) return result;
+            }
+            // The browser decodes the rest (only possible here).
+            if (!range) {
+                const decoded = await decode(file);
+                return await ask({ rate: decoded.sampleRate, length: decoded.duration,
+                    channels: Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i).slice()) });
+            }
+            if (!decodedFiles.has(file)) decodedFiles.set(file, decode(file));
+            const decoded = await decodedFiles.get(file);
+            return await ask(slice(decoded, range.from, Math.min(range.to, decoded.duration)));
         } finally {
             worker.terminate();
             URL.revokeObjectURL(source);
         }
     }
-    return { of };
+    return { of, flacInfo, wavInfo };
+})();
+
+// Disc images for "Match by AcoustID": one file holding a whole disc (with a
+// CUE sheet, a cue sheet inside the FLAC, or neither: then it is cut by the
+// release's track lengths), BIN/CUE, and ISO files with audio files in them.
+// Gives [{ name, file, part? }]; part is { from, to } in seconds.
+const mbtbDiscImage = (() => {
+    const AUDIO = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac)$/i;
+    const WANTED = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac|cue|bin|iso)$/i;
+    const bytesOf = async (file, from, to) => new Uint8Array(await file.slice(from, to).arrayBuffer());
+    const ascii = (bytes, at, n) => String.fromCharCode(...bytes.subarray(at, at + n));
+    const textOf = bytes => {
+        try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+        catch { return new TextDecoder('windows-1251').decode(bytes); }
+    };
+
+    // { files: [{ name, tracks: [{ number, start (s) }] }] }, audio tracks only.
+    function cueSheet(text) {
+        const files = [];
+        let track = null;
+        for (const line of text.split(/\r?\n/)) {
+            let m;
+            if ((m = /^\s*FILE\s+(?:"(.*)"|(\S+))/i.exec(line))) files.push({ name: m[1] ?? m[2], tracks: [] });
+            else if ((m = /^\s*TRACK\s+(\d+)\s+(\S+)/i.exec(line))) track = { number: +m[1], audio: /^AUDIO$/i.test(m[2]) };
+            else if ((m = /^\s*INDEX\s+0*1\s+(\d+):(\d+):(\d+)/i.exec(line)) && track?.audio && files.length) {
+                files.at(-1).tracks.push({ number: track.number, start: +m[1] * 60 + +m[2] + +m[3] / 75 });
+            }
+        }
+        return files;
+    }
+
+    // Audio files inside an ISO 9660 image (Joliet names when it has them).
+    async function isoFiles(iso, label) {
+        let root = null, wide = false;
+        for (let sector = 16; sector < 32; sector++) {
+            const d = await bytesOf(iso, sector * 2048, sector * 2048 + 2048);
+            if (ascii(d, 1, 5) !== 'CD001' || d[0] === 255) break;
+            const joliet = d[0] === 2 && d[88] === 37 && d[89] === 47;
+            if (joliet || (d[0] === 1 && !root)) { root = d.slice(156, 190); wide = joliet; }
+        }
+        const found = [];
+        const seen = new Set();
+        const walk = async (record, path) => {
+            const view = new DataView(record.buffer, record.byteOffset);
+            const extent = view.getUint32(2, true), size = view.getUint32(10, true);
+            if (seen.has(extent)) return;
+            seen.add(extent);
+            const data = await bytesOf(iso, extent * 2048, extent * 2048 + size);
+            for (let at = 0; at < data.length;) {
+                const length = data[at];
+                if (!length) { at = (Math.floor(at / 2048) + 1) * 2048; continue; }
+                const entry = data.slice(at, at + length);
+                at += length;
+                const raw = entry.subarray(33, 33 + entry[32]);
+                if (raw.length === 1 && raw[0] < 2) continue; // this folder, its parent
+                const name = (wide ? new TextDecoder('utf-16be') : new TextDecoder()).decode(raw).replace(/;\d+$/, '');
+                if (entry[25] & 2) await walk(entry, `${path}${name}/`);
+                else if (AUDIO.test(name)) {
+                    const v = new DataView(entry.buffer);
+                    const from = v.getUint32(2, true) * 2048;
+                    found.push([path + name, new File([iso.slice(from, from + v.getUint32(10, true))], name)]);
+                }
+            }
+        };
+        if (root) await walk(root, `${label}/`);
+        return found;
+    }
+
+    // Length in seconds where the header says it: FLAC, WAV, raw BIN.
+    async function seconds(file) {
+        if (/\.bin$/i.test(file.name)) return file.size / 176400;
+        if (/\.flac$/i.test(file.name)) { const info = await mbtbFingerprint.flacInfo(file); return info ? info.total / info.rate : 0; }
+        if (/\.wav$/i.test(file.name)) { const info = await mbtbFingerprint.wavInfo(file); return info ? info.size / info.align / info.rate : 0; }
+        return 0;
+    }
+
+    // The cue sheet kept in a FLAC's tags, or ''.
+    async function embeddedCue(file) {
+        const info = await mbtbFingerprint.flacInfo(file);
+        if (!info?.comments) return '';
+        const data = await bytesOf(file, info.comments[0], info.comments[0] + info.comments[1]);
+        const view = new DataView(data.buffer);
+        let at = 4 + view.getUint32(0, true);
+        for (let n = view.getUint32(at, true), i = (at += 4, 0); i < n; i++) {
+            const size = view.getUint32(at, true);
+            const entry = new TextDecoder().decode(data.subarray(at + 4, at + 4 + size));
+            at += 4 + size;
+            if (/^cuesheet=/i.test(entry)) return entry.slice(9);
+        }
+        return '';
+    }
+
+    const parts = (name, file, tracks) => tracks.map((track, i) => ({
+        name: `${name} #${track.number}`, file,
+        part: { from: track.start, to: tracks[i + 1]?.start ?? Infinity },
+    }));
+
+    // Cut a whole-disc file where the release's tracks end, when its length
+    // is that of a run of them.
+    async function byLengths(path, file, lengths) {
+        const total = await seconds(file);
+        if (!total || lengths.length < 2) return null;
+        let best = null;
+        for (let first = 0; first < lengths.length; first++) {
+            let sum = 0;
+            for (let last = first; last < lengths.length && lengths[last]; last++) {
+                sum += lengths[last];
+                const off = Math.abs(sum - total);
+                if (last > first && off <= 15 && (!best || off < best.off)) best = { first, last, off };
+            }
+        }
+        if (!best) return null;
+        let start = 0;
+        return lengths.slice(best.first, best.last + 1).map((length, i) => {
+            const item = { name: `${path} #${best.first + i + 1}`, file, part: { from: start, to: start + length } };
+            start += length;
+            if (best.first + i === best.last) item.part.to = total;
+            return item;
+        });
+    }
+
+    // entries: [[path, File]]; lengths: the release's track lengths in seconds.
+    async function expand(entries, lengths) {
+        let list = [...entries];
+        for (const [path, file] of entries) {
+            if (/\.iso$/i.test(path)) list.push(...await isoFiles(file, path));
+        }
+        list = list.filter(([path]) => !/\.iso$/i.test(path))
+            .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+        const folder = path => path.slice(0, path.lastIndexOf('/') + 1).toLowerCase();
+        const stem = path => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '').toLowerCase();
+        const images = new Map(), used = new Set();
+        for (const [path, file] of list.filter(([path]) => /\.cue$/i.test(path))) {
+            const near = list.filter(([other]) => folder(other) === folder(path) && /\.(flac|wav|bin|m4a|mp3|ogg|oga|opus)$/i.test(other));
+            for (const source of cueSheet(textOf(await bytesOf(file)))) {
+                // Sheets often name the .wav the image was before compression.
+                const wanted = source.name.replace(/\\/g, '/').split('/').pop();
+                const hit = near.find(([other]) => other.slice(folder(path).length).toLowerCase() === wanted.toLowerCase())
+                    || near.find(([other]) => stem(other) === stem(wanted))
+                    || near.find(([other]) => stem(other) === stem(path));
+                if (hit && source.tracks.length && !used.has(hit[0])) {
+                    used.add(hit[0]);
+                    images.set(hit[0], source.tracks.length > 1 || source.tracks[0].start > 1 || /\.bin$/i.test(hit[0])
+                        ? parts(hit[0], hit[1], source.tracks) : [{ name: hit[0], file: hit[1] }]);
+                }
+            }
+        }
+        const items = [];
+        for (const [path, file] of list) {
+            if (/\.cue$/i.test(path)) continue;
+            if (images.has(path)) { items.push(...images.get(path)); continue; }
+            if (/\.flac$/i.test(path)) {
+                const sheet = cueSheet(await embeddedCue(file))[0];
+                if (sheet?.tracks.length > 1) { items.push(...parts(path, file, sheet.tracks)); continue; }
+            }
+            // Ten minutes and more may be a whole disc.
+            const cut = (await seconds(file)) > 600 || /\.bin$/i.test(path) ? await byLengths(path, file, lengths) : null;
+            if (cut) items.push(...cut); else items.push({ name: path, file });
+        }
+        return items;
+    }
+    return { expand, wanted: name => WANTED.test(name) };
 })();
 
 // Fingerprints kept from "Match by AcoustID" until the release is saved.
