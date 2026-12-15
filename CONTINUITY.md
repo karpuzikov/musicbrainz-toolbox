@@ -550,4 +550,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-15 - v1.0.241 Tracklist tab buttons look native - Under construction ⚠️
 - "Fill from files" / "Fill from ISRCs" are plain buttons like the native ones; status text normal size and capped; ISRC box says what Enter does. NOT RUN: looked at in the real editor.
 
-- 1.0.242 (Under construction ⚠️): Fill from files now loads missing artist credits for found recordings, reads tags for every track (fallback to album artist, ID3v2.2). NOT RUN with real files.
+- 1.0.243 (Under construction ⚠️): Fill from files now loads missing artist credits for found recordings, reads tags for every track (fallback to album artist, ID3v2.2). NOT RUN with real files.
