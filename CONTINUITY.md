@@ -524,3 +524,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-15 - v1.0.233 Auto reorder asks for missing types first - Under construction ⚠️
 - Auto reorder cover art: if images have no type, type boxes appear in their cards; a second press enters one "edit cover art" edit per image and opens the sorted reorder page (which uses those types before the archive shows them).
 - NOT RUN: a real type edit (edit-cover-art form fields taken from the server source, not checked on a live page), real Tampermonkey.
+
+## 2026-12-15 - v1.0.234 Enter edit did nothing when the open-edits check had nothing to look up - Under construction ⚠️
+- The check's re-submit ran inside the first submit event and the browser ignored it (real click only). It now runs after the event. Seen on the reorder cover art page.
+- NOT RUN: a real edit entered with it.

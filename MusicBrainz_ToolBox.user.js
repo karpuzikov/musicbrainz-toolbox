@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.233
+// @version      1.0.234
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -610,11 +610,14 @@ if (MBTB_ON_MB) (() => {
         if (note.dataset.busy) return;
         note.dataset.busy = '1';
         note.textContent = 'Checking open edits…';
-        const send = () => {
+        // Not inside the first submit event: a browser ignores a submit asked for
+        // while the form is still firing one, which is what happened when the
+        // check had nothing to look up and finished at once (the reorder page).
+        const send = () => setTimeout(() => {
             passed.add(form);
             form.requestSubmit(button?.isConnected ? button : undefined);
             setTimeout(() => passed.delete(form), 0);
-        };
+        }, 0);
         duplicates(form).catch(error => { console.warn('[MusicBrainz ToolBox] duplicate check', error); return []; })
             .then(found => {
                 delete note.dataset.busy;
