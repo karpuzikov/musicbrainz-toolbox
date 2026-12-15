@@ -528,3 +528,6 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-12-15 - v1.0.234 Enter edit did nothing when the open-edits check had nothing to look up - Under construction ⚠️
 - The check's re-submit ran inside the first submit event and the browser ignored it (real click only). It now runs after the event. Seen on the reorder cover art page.
 - NOT RUN: a real edit entered with it.
+
+## 2026-12-15 - v1.0.235 Auto reorder reads the types from the site, not the archive - Under construction ⚠️
+- The archive still showed an old type (Medium for what is now Matrix/Runout), so the order was wrong. NOT RUN: a real reorder with it.
