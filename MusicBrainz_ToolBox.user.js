@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.236
+// @version      1.0.237
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -628,8 +628,11 @@ if (MBTB_ON_MB) (() => {
                 if (!found.length) { note.remove(); send(); return; }
                 passed.add(form); // the next press sends it
                 note.style.color = '#c00';
-                note.append('Already pending: ', ...found.flatMap(id => [mbtbEl('a', { href: `/edit/${id}`, target: '_blank' }, `edit #${id}`), ' ']),
-                    '(press again to send anyway)');
+                // Short plain links beside the button, not a row of boxes.
+                note.append('Already pending: ', ...found.flatMap((id, at) => [at ? ', ' : '',
+                    mbtbEl('a', { href: `/edit/${id}`, target: '_blank',
+                        style: 'display:inline;padding:0;margin:0;border:0;background:none;box-shadow:none;font-weight:normal' }, `#${id}`)]),
+                    ' · press again to send anyway');
             });
     }, true);
 })();

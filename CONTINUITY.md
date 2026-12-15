@@ -534,3 +534,6 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 ## 2026-12-15 - v1.0.236 Removing one cover art no longer warns about removals of other images - Under construction ⚠️
 - The duplicate check treated every open remove edit on the release as the same; it now needs the same image. NOT RUN: a real removal with it.
+
+## 2026-12-15 - v1.0.237 "Already pending" shown as short plain links in one line - Under construction ⚠️
+- Was a row of boxes ("edit #..."). NOT RUN: seen on a real duplicate.
