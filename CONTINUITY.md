@@ -543,3 +543,6 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 ## 2026-12-15 - v1.0.239 Tracklist from audio files ("From files" on each medium of the Add release Tracklist tab) - Under construction ⚠️
 - Fingerprints the medium's files, finds recordings through AcoustID, fills the tracks (titles, artists, lengths) and links the recordings. Files with no recording become blank tracks. NOT RUN in the real editor: parser fill, artist credit from the recording, linking.
+
+## 2026-12-15 - v1.0.240 Tracklist tab: tags/CUE for unmatched files, and ISRC - Under construction ⚠️
+- From files: tracks AcoustID did not find take title and artist from the file's tags (FLAC, ID3, M4A) or the CUE sheet. New ISRC button per medium: a pasted list of ISRCs fills the tracks from the recordings that have them, linked. NOT RUN: real files with tags, a real ISRC list in the editor.
