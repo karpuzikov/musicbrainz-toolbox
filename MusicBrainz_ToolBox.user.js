@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.243
+// @version      1.0.244
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9059,14 +9059,21 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         // medium fingerprints its files, finds the recordings through AcoustID, and
         // fills in the tracks (titles, artists, lengths) with those recordings linked.
         const credit = recording => (recording['artist-credit'] || []).map(part => `${part.name || part.artist?.name || ''}${part.joinphrase || ''}`).join('');
+        // An artist credit with just a name.
+        const nameCredit = name => {
+            const plain = { names: [{ artist: { entityType: 'artist', name, gid: '', id: null }, name, joinPhrase: '' }] };
+            return plain;
+        };
         // entries: { recording (a ws recording or null), tags ({ title, artist } or null), seconds }
-        function fillTracks(medium, entries, note) {
+        async function fillTracks(medium, entries, note) {
             const dialog = PAGE_WINDOW.MB.releaseEditor.trackParserDialog;
             const text = entries.map((entry, i) => `${i + 1}. ${(entry.recording?.title || entry.tags?.title || '?').replace(/ - /g, ' – ')} (${mbtbClock(entry.recording?.length || entry.seconds * 1000)})`).join('\n');
             dialog.setMedium(medium);
             dialog.toBeParsed(text);
             dialog.parse();
             if (dialog.error()) throw new Error('The editor could not read the new tracklist.');
+            // Artists set before the editor has drawn the new rows are lost, so let it draw first.
+            await new Promise(resolve => setTimeout(resolve, 600));
             let linked = 0, tagged = 0;
             for (const [i, track] of medium.tracks().entries()) {
                 const { recording, tags } = entries[i] || {};
@@ -9075,7 +9082,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         const entity = recordingEntityFromWs(recording);
                         track.name(recording.title);
                         if (entity.artistCredit?.names?.length) track.artistCredit(entity.artistCredit);
-                        else if (tags?.artist) track.artistCredit({ names: [{ artist: { entityType: 'artist', name: tags.artist, gid: '', id: null }, name: tags.artist, joinPhrase: '' }] });
+                        else if (tags?.artist) track.artistCredit(nameCredit(tags.artist));
                         track.recording(entity);
                         if (typeof track.hasNewRecording === 'function') track.hasNewRecording(false);
                         keepRecordingAssociationLocked(track, entity);
@@ -9084,7 +9091,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 } else if (tags?.title || tags?.artist) {
                     track.name(tags.title || '');
                     if (tags.artist) {
-                        track.artistCredit({ names: [{ artist: { entityType: 'artist', name: tags.artist, gid: '', id: null }, name: tags.artist, joinPhrase: '' }] });
+                        track.artistCredit(nameCredit(tags.artist));
                     }
                     tagged++;
                 } else track.name('');
@@ -9147,7 +9154,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     entries.push({ recording, tags: null, seconds: 0 });
                 }
                 box.remove();
-                const result = fillTracks(medium, entries,
+                const result = await fillTracks(medium, entries,
                     'Filled the tracklist from existing recordings found by ISRC, using Recording Matcher.');
                 say(`Done: ${result.linked} of ${codes.length} found`);
             } catch (error) {
@@ -9238,7 +9245,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     }
                     entries.push({ recording, tags, seconds: print.duration });
                 }
-                const linked = fillTracks(medium, entries,
+                const linked = await fillTracks(medium, entries,
                     'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.');
                 say(`Done: ${linked.linked} found, ${linked.tagged} from tags, ${entries.length - linked.linked - linked.tagged} blank` + (read.length < items.length ? `, ${items.length - read.length} unreadable files` : ''));
             } catch (error) {
