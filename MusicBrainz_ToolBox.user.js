@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.234
+// @version      1.0.235
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23611,16 +23611,25 @@ function mbtbArtRank(ticked) {
         #reorder-cover-art div.thumb-position { height: auto; display: flex; flex-direction: column; justify-content: space-between; }`));
     if (location.hash !== '#mbtb-auto') return;
 
-    const images = () => new Promise(resolve => {
-        const attempt = () => GM_xmlhttpRequest({ method: 'GET', url: `https://coverartarchive.org/release/${gid}`, timeout: 60000,
-            onload: response => {
-                if (response.status === 200) resolve(JSON.parse(response.responseText).images);
-                else if (response.status === 404) resolve([]);
-                else setTimeout(attempt, 1000);
-            },
-            onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
-        attempt();
-    });
+    // The types come from the site's own Cover art tab: the archive's copy can be
+    // out of date for a while after a type was changed.
+    const images = async () => {
+        for (;;) {
+            try {
+                const response = await fetch(`/release/${gid}/cover-art`, { credentials: 'same-origin' });
+                if (response.status === 404) return [];
+                if (response.ok) {
+                    const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                    return [...doc.querySelectorAll('.artwork-cont')].map(card => ({
+                        id: /\/remove-cover-art\/(\d+)/.exec(card.querySelector('a[href*="/remove-cover-art/"]')?.getAttribute('href'))?.[1],
+                        types: ([...card.querySelectorAll('p, div, span')].find(el => !el.children.length && /^Types:/.test(el.textContent.trim()))
+                            ?.textContent.trim().replace(/^Types:\s*/, '') || '').split(/,\s*/).filter(name => TYPES[name]),
+                    })).filter(image => image.id);
+                }
+            } catch { /* try again */ }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    };
     const form = document.getElementById('reorder-cover-art');
     const boxes = () => [...form.querySelectorAll('.image-position .thumb-position')];
     const status = mbtbEl('span', { role: 'status',
