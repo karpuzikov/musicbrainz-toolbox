@@ -555,3 +555,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.245 (Under construction ⚠️): Fill from files sets the format to CD (id 1) when the source is an image + CUE and the format is empty. Setting formatID checked live; NOT RUN with real files.
 
 - 1.0.246 (Under construction ⚠️): Matcher alias search (C4) is split into short batches so long alias lists no longer give HTTP 414. NOT RUN on a real release.
+
+- 1.0.247 (Under construction ⚠️): "Fix mixed letters" no longer hides when the only open edit renames the recording, not the release track title. Filter checked against the live open-edits page; NOT RUN as an installed script.
