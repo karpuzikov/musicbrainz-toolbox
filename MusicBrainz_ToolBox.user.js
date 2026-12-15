@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.244
+// @version      1.0.245
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9247,6 +9247,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 }
                 const linked = await fillTracks(medium, entries,
                     'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.');
+                // One image file with a CUE sheet is a rip of a CD.
+                if (items.some(item => item.part) && !medium.formatID()) medium.formatID(1);
                 say(`Done: ${linked.linked} found, ${linked.tagged} from tags, ${entries.length - linked.linked - linked.tagged} blank` + (read.length < items.length ? `, ${items.length - read.length} unreadable files` : ''));
             } catch (error) {
                 say(error.message);

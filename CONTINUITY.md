@@ -551,3 +551,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - "Fill from files" / "Fill from ISRCs" are plain buttons like the native ones; status text normal size and capped; ISRC box says what Enter does. NOT RUN: looked at in the real editor.
 
 - 1.0.244 (Under construction ⚠️): artists from tags were lost because they were set before the editor drew the rows; now waits 600 ms after parsing (checked live). Also: Fill from files now loads missing artist credits for found recordings, reads tags for every track (fallback to album artist, ID3v2.2). NOT RUN with real files.
+
+- 1.0.245 (Under construction ⚠️): Fill from files sets the format to CD (id 1) when the source is an image + CUE and the format is empty. Setting formatID checked live; NOT RUN with real files.
