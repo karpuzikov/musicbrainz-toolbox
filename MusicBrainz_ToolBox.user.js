@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.232
+// @version      1.0.233
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23513,18 +23513,91 @@ function mbtbArtRank(ticked) {
 
 // "Auto reorder cover art", beside "Reorder cover art" on a release's Cover art
 // tab: opens the reorder page with the images already put in the order above.
-// Nothing is entered until Enter edit is pressed. The page's boxes also grow to
+// Images without a type are asked about first: the type boxes appear in their
+// cards, and a second press enters the type edits and goes on. The reorder
+// itself is entered only when Enter edit is pressed. The page's boxes also grow to
 // fit the size line under each image, which used to push the arrows out of sight.
 (() => {
     if (!MBTB_ON_MB) return;
     const [, gid, page] = /^\/release\/([0-9a-f-]{36})\/(cover-art|reorder-cover-art)\/?$/i.exec(location.pathname) || [];
     if (!gid) return;
+    const TYPES = { Front: '1', Back: '2', Booklet: '3', Medium: '4', Obi: '5', Spine: '6', Tray: '9', Poster: '11',
+        'Matrix/Runout': '15', Other: '8' };
+    const KEPT = 'mbtb-auto-types'; // image -> types just entered, which the archive does not show yet
     if (page === 'cover-art') {
+        const artId = card => /\/remove-cover-art\/(\d+)/.exec(card.querySelector('a[href*="/remove-cover-art/"]')?.getAttribute('href'))?.[1];
+        const typesLine = card => [...card.querySelectorAll('p, div, span')].find(el => !el.children.length && /^Types:/.test(el.textContent.trim()));
+        const untyped = () => [...document.querySelectorAll('.artwork-cont')].filter(card =>
+            artId(card) && /^Types:\s*-?$/.test(typesLine(card)?.textContent.trim() || 'x'));
+        const images = () => new Promise(resolve => {
+            const attempt = () => GM_xmlhttpRequest({ method: 'GET', url: `https://coverartarchive.org/release/${gid}`, timeout: 60000,
+                onload: response => {
+                    if (response.status === 200) resolve(JSON.parse(response.responseText).images);
+                    else if (response.status === 404) resolve([]);
+                    else setTimeout(attempt, 1000);
+                },
+                onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+            attempt();
+        });
+        async function enter(card, names, comment) {
+            const id = artId(card);
+            const open = await mbtbOpenEdits(`release/${gid}`);
+            if (open.some(edit => /edit cover art/i.test(edit.kind) && edit.links.some(link => link.includes(id)))) return;
+            const body = new URLSearchParams({ 'edit-cover-art.comment': comment || '' });
+            body.set('edit-cover-art.edit_note', mbtbNote('',
+                `Set the type of this cover art (image ${id}) to ${names.join(' + ')}, before sorting the cover art by type.`, MBTB_SCRIPT_URL));
+            for (const name of names) body.append('edit-cover-art.type_id', TYPES[name]);
+            const response = await mbtbAnswer(`/release/${gid}/edit-cover-art/${id}`, { method: 'POST', body });
+            if (!response.ok || !response.redirected) throw new Error(`the type edit for image ${id} was not entered`);
+        }
         const attach = () => {
             const link = document.querySelector('#content .buttons a[href$="/reorder-cover-art"]');
             if (!link || link.parentElement.querySelector('.mbtb-auto-order')) return;
-            link.after(mbtbEl('a', { className: 'mbtb-auto-order', href: `${link.getAttribute('href')}#mbtb-auto`,
-                title: 'Open the reorder page with the images sorted by type' }, 'Auto reorder cover art'));
+            const go = `${link.getAttribute('href')}#mbtb-auto`;
+            const status = mbtbEl('span', { role: 'status', style: 'float: left; margin: 0 7px; line-height: 28px; font-size: 12px;' });
+            let asking = false, busy = false, asked = [];
+            const button = mbtbEl('a', { className: 'mbtb-auto-order', href: go,
+                title: 'Open the reorder page with the images sorted by type' }, 'Auto reorder cover art');
+            button.addEventListener('click', async event => {
+                const bare = asking ? asked : untyped();
+                if (!bare.length) return; // nothing to ask: the link goes straight on
+                event.preventDefault();
+                if (busy) return;
+                if (!asking) {
+                    asking = true;
+                    asked = bare;
+                    button.textContent = 'Enter types and reorder';
+                    status.textContent = `${bare.length} image${bare.length === 1 ? ' has' : 's have'} no type: tick one or more; images left unticked stay last.`;
+                    for (const card of bare) {
+                        const line = typesLine(card);
+                        line.replaceChildren('Types: ', mbtbEl('span', { className: 'mbtb-ask-types',
+                            style: 'display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 2px 8px; font-size: 11px; margin-top: 3px;' },
+                            ...Object.keys(TYPES).map(name => mbtbEl('label', { style: 'white-space: nowrap;' },
+                                mbtbEl('input', { type: 'checkbox', value: name, style: 'vertical-align: middle; margin: 0 2px 0 0;' }), name))));
+                    }
+                    return;
+                }
+                busy = true;
+                try {
+                    const kept = {};
+                    const chosen = bare.map(card => [card, [...card.querySelectorAll('.mbtb-ask-types input:checked')].map(box => box.value)])
+                        .filter(([, names]) => names.length);
+                    if (chosen.length) {
+                        const known = new Map((await images()).map(image => [String(image.id), image.comment]));
+                        for (const [i, [card, names]] of chosen.entries()) {
+                            status.textContent = `Entering type edit ${i + 1}/${chosen.length}…`;
+                            await enter(card, names, known.get(artId(card)));
+                            kept[artId(card)] = names;
+                        }
+                        sessionStorage.setItem(KEPT, JSON.stringify(kept));
+                    }
+                    location.assign(go);
+                } catch (error) {
+                    status.textContent = error.message;
+                    busy = false;
+                }
+            });
+            link.after(button, status);
         };
         attach();
         new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
@@ -23535,7 +23608,6 @@ function mbtbArtRank(ticked) {
         #reorder-cover-art div.thumb-position { height: auto; display: flex; flex-direction: column; justify-content: space-between; }`));
     if (location.hash !== '#mbtb-auto') return;
 
-    const TYPES = { Front: '1', Back: '2', Booklet: '3', Medium: '4', Obi: '5', Spine: '6', Tray: '9', Poster: '11', 'Matrix/Runout': '15' };
     const images = () => new Promise(resolve => {
         const attempt = () => GM_xmlhttpRequest({ method: 'GET', url: `https://coverartarchive.org/release/${gid}`, timeout: 60000,
             onload: response => {
@@ -23552,7 +23624,12 @@ function mbtbArtRank(ticked) {
         style: 'margin-left: 1em; font-size: 12px; font-weight: normal; vertical-align: middle;' }, 'Sorting…');
     document.querySelector('#content h2')?.append(status);
     images().then(list => {
-        const ranks = new Map(list.map(image => [String(image.id), mbtbArtRank(new Set(image.types.map(name => TYPES[name])))]));
+        // Types entered a moment ago are not in the archive until their edit is applied.
+        let kept = {};
+        try { kept = JSON.parse(sessionStorage.getItem(KEPT) || '{}'); } catch { /* none */ }
+        sessionStorage.removeItem(KEPT);
+        const ranks = new Map(list.map(image => [String(image.id),
+            mbtbArtRank(new Set((kept[image.id] || image.types).map(name => TYPES[name])))]));
         // An image the archive does not list yet goes last.
         const rank = box => ranks.get(box.querySelector('input.id').value) ?? 99;
         const before = boxes().map(box => box.querySelector('input.id').value).join();
