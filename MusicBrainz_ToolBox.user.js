@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.245
+// @version      1.0.246
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -7635,12 +7635,17 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
             const aliases = [...new Set(info.flatMap(item => item.aliases))]
                 .filter(alias => !names.some(name => normalize(name) === normalize(alias)));
-            const c4 = await searchCircle(
-                track,
-                buildArtistNameQuery(track, aliases),
-                'C4 artist alias',
-            );
-            if (c4?.id || (c4?.reason && c4.reason.startsWith('Two recordings'))) return c4;
+            // A long alias list makes the address too long (HTTP 414), so ask in short batches.
+            const batches = [];
+            for (const alias of aliases) {
+                const last = batches[batches.length - 1];
+                if (last && encodeURIComponent(buildArtistNameQuery(track, [...last, alias]) || '').length < 3000) last.push(alias);
+                else batches.push([alias]);
+            }
+            for (const batch of batches) {
+                const c4 = await searchCircle(track, buildArtistNameQuery(track, batch), 'C4 artist alias');
+                if (c4?.id || (c4?.reason && c4.reason.startsWith('Two recordings'))) return c4;
+            }
     
             return {reason: 'No recording found in C1-C4'};
         }
