@@ -546,3 +546,6 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 ## 2026-12-15 - v1.0.240 Tracklist tab: tags/CUE for unmatched files, and ISRC - Under construction ⚠️
 - From files: tracks AcoustID did not find take title and artist from the file's tags (FLAC, ID3, M4A) or the CUE sheet. New ISRC button per medium: a pasted list of ISRCs fills the tracks from the recordings that have them, linked. NOT RUN: real files with tags, a real ISRC list in the editor.
+
+## 2026-12-15 - v1.0.241 Tracklist tab buttons look native - Under construction ⚠️
+- "Fill from files" / "Fill from ISRCs" are plain buttons like the native ones; status text normal size and capped; ISRC box says what Enter does. NOT RUN: looked at in the real editor.

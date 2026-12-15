@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.240
+// @version      1.0.241
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9105,7 +9105,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             if (!medium) { say('The release editor is unavailable.'); return; }
             const box = holder.querySelector('.mbtb-ff-isrcs');
             if (!box) {
-                const input = mbtbEl('input', { type: 'text', className: 'mbtb-ff-isrcs', placeholder: 'Paste the ISRCs', style: 'width:12em; margin-left:.5em; font-size:11px',
+                const input = mbtbEl('input', { type: 'text', className: 'mbtb-ff-isrcs', placeholder: 'Paste ISRCs, then Enter', style: 'width:13em; margin-left:.5em',
                     title: 'Paste the ISRCs of this medium, in track order (one per line). Enter or the ISRC button matches them.' });
                 input.addEventListener('paste', event => {
                     const codes = event.clipboardData.getData('text').toUpperCase().replace(/-/g, '').match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g);
@@ -9249,12 +9249,18 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 const buttons = fieldset.querySelector('.buttons');
                 if (!buttons || buttons.querySelector('.mbtb-ff')) continue;
                 const holder = mbtbEl('span', { className: 'mbtb-ff' });
-                const button = mbtbIconButton('search', 'From files',
-                    'Fill this medium from its audio files: AcoustID finds the recordings, their titles and artists become the tracks, and they are linked',
+                // Plain buttons, like the ones beside them.
+                const plain = (label, title, action, className) => {
+                    const element = mbtbEl('button', { type: 'button', className, title }, label);
+                    element.addEventListener('click', action);
+                    return element;
+                };
+                const button = plain('Fill from files', 'AcoustID finds the recordings of this medium’s audio files; they become the tracks, linked',
                     () => fillFromFiles(fieldset, holder, button), 'mbtb-ff-button');
-                const isrc = mbtbIconButton('search', 'ISRC', 'Fill this medium from a pasted list of ISRCs: the recordings that have them become the tracks, linked',
+                const isrc = plain('Fill from ISRCs', 'The recordings with a pasted list of ISRCs become the tracks, linked',
                     () => fillFromIsrcs(fieldset, holder, isrc), 'mbtb-ff-isrc');
-                holder.append(button, isrc, mbtbEl('span', { className: 'mbtb-ff-status', role: 'status', style: 'margin-left:.5em; font-size:11px' }));
+                holder.append(button, ' ', isrc, mbtbEl('span', { className: 'mbtb-ff-status', role: 'status',
+                    style: 'margin-left:.5em; display:inline-block; max-width:22em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle' }));
                 buttons.append(holder);
             }
         }
