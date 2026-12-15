@@ -537,3 +537,6 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 ## 2026-12-15 - v1.0.237 "Already pending" shown as short plain links in one line - Under construction ⚠️
 - Was a row of boxes ("edit #..."). NOT RUN: seen on a real duplicate.
+
+## 2026-12-15 - v1.0.238 Recording matching buttons on every medium - Under construction ⚠️
+- Match, ISRC, AcoustID, Auto and Unlink now sit in each medium's heading and act on that medium only (AcoustID reads that medium's disc image/files). NOT RUN: a real match on a second medium.

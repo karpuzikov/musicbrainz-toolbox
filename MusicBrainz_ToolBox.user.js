@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.237
+// @version      1.0.238
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -7234,6 +7234,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         let nextRequestAt = 0;
         let running = false;
         let stopRequested = false;
+        // Each medium has its own buttons; they act on that medium's tracks only.
+        let scopeRoot = null;
+        const trackRowsAll = () => [...document.querySelectorAll('#recordings tr.track')];
+        const trackRows = () => (scopeRoot ? trackRowsAll().filter(row => scopeRoot.contains(row)) : trackRowsAll());
+        const scopedModels = () => {
+            const every = trackRowsAll(), models = releaseTrackModels();
+            return trackRows().map(row => models[every.indexOf(row)]);
+        };
         let needsAttribution = false;
         let attribution = '';
         const MATCHER_NOTE = 'Linked tracks to existing recordings chosen by Recording Matcher.';
@@ -7306,7 +7314,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             pending.subscription?.dispose?.();
             pendingIsrcChoices.delete(trackModel);
 
-            const panel = document.getElementById('mb-safe-recording-matcher');
+            const panel = document.querySelector('.mb-safe-recording-matcher');
             const status = panel?.querySelector('.mb-safe-status');
             if (status) {
                 status.textContent =
@@ -7382,7 +7390,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         }
     
         function highlightedEditorRows() {
-            return [...document.querySelectorAll('#recordings tr.track.' + DUPLICATE_CLASS)];
+            return trackRows().filter(row => row.classList.contains(DUPLICATE_CLASS));
         }
 
         function updateUnlinkedHighlights() {
@@ -7436,8 +7444,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 }
             }
     
-            const button = document.querySelector('.mb-safe-highlighted');
-            if (button) button.disabled = running || highlighted === 0;
+            document.querySelectorAll('.mb-safe-highlighted').forEach(button => { button.disabled = running || highlighted === 0; });
             return highlighted;
         }
     
@@ -7463,15 +7470,15 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }
     
             /* In the "Tracklist" heading itself: no floating box over the border. */
-            #mb-safe-recording-matcher { margin-left: .5em; font-weight: normal; white-space: nowrap; }
+            .mb-safe-recording-matcher { margin-left: .5em; font-weight: normal; white-space: nowrap; }
             /* Columns as wide as their text: no gaps around the lengths. */
             #track-recording-assignation { width: auto !important; }
             #track-recording-assignation td.length { width: 1%; white-space: nowrap; padding: 0 1.5em 0 .5em; }
             #track-recording-assignation td.buttons { white-space: nowrap; }
             #track-recording-assignation td.mbtb-isrc-cell { vertical-align: middle; }
-            #mb-safe-recording-matcher .mb-safe-status { display: inline-block; max-width: 18em; overflow: hidden;
+            .mb-safe-recording-matcher .mb-safe-status { display: inline-block; max-width: 18em; overflow: hidden;
                 text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; margin-left: .5em; font-size: 11px; }
-            #mb-safe-recording-matcher .mb-safe-token { width: 9em; margin-left: 4px; font-size: 11px; }
+            .mb-safe-recording-matcher .mb-safe-token { width: 9em; margin-left: 4px; font-size: 11px; }
             .mbtb-match { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; font-size: 11px; white-space: nowrap; }
             .mbtb-found { margin-left: .5em; font-size: 11px; font-weight: normal; white-space: nowrap; }
             .mbtb-choice { display: block; margin: 2px 0; }
@@ -8393,7 +8400,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             .forEach(mark => mark.remove());
 
         function trackRowsUnchanged(rows) {
-            const current = document.querySelectorAll('#recordings tr.track');
+            const current = trackRows();
             return current.length === rows.length && rows.every((row, index) => row === current[index]);
         }
     
@@ -8431,13 +8438,15 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
             // Only inspect recording associations. Do not inspect or mutate any
             // Tracklist metadata fields.
+            const inScope = scopeRoot ? new Set(scopedModels()) : null;
             const linked = [...release.allTracks()].filter(track =>
+                (!inScope || inScope.has(track)) &&
                 typeof track?.hasExistingRecording === 'function' &&
                 track.hasExistingRecording()
             );
 
             if (!linked.length) {
-                const visibleLinked = [...document.querySelectorAll('#recordings tr.track')]
+                const visibleLinked = trackRows()
                     .filter(row => Boolean(recordingIdFromCell(row.querySelectorAll('td.name')[1])));
 
                 status.textContent = visibleLinked.length
@@ -8489,14 +8498,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         async function runMatcher(panel, isrcs = null, targetRows = null, options = {}) {
             if (running) return;
     
-            const allRows = [...document.querySelectorAll('#recordings tr.track')];
+            const allRows = trackRows();
             const rows = Array.isArray(targetRows)
                 ? targetRows.filter(row => row?.isConnected)
                 : allRows;
             const allowLinked = Boolean(options.allowLinked);
             const requireLinked = Boolean(options.requireLinked);
             const highlightedMode = Boolean(options.highlighted);
-            const allTrackModels = isrcs ? releaseTrackModels() : [];
+            const allTrackModels = isrcs ? scopedModels() : [];
     
             const button = panel.querySelector('.mb-safe-start');
             const highlightedButton = panel.querySelector('.mb-safe-highlighted');
@@ -8516,7 +8525,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
             if (isrcs && (
                 isrcs.length !== allRows.length ||
-                allTrackModels.length !== allRows.length ||
+                allTrackModels.length !== allRows.length || allTrackModels.some(model => !model) ||
                 document.querySelector('#recordings .edit-recording')
             )) {
                 status.textContent = 'The loaded track/model count changed or a medium is not loaded. Open all media and paste the ISRCs again.';
@@ -8691,15 +8700,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
         function closeIsrcColumn() {
             document.querySelectorAll('#recordings .mbtb-isrc-cell').forEach(cell => cell.remove());
-            const button = document.querySelector('#mb-safe-recording-matcher .mb-safe-isrc');
-            if (button) mbtbWord(button, 'ISRC');
+            document.querySelectorAll('.mb-safe-recording-matcher .mb-safe-isrc').forEach(button => mbtbWord(button, 'ISRC'));
         }
 
         // First click: an ISRC box on every track (a pasted list fills down).
         // Second click: match the filled boxes.
         function openIsrcDialog(panel) {
             if (running) return;
-            const rows = [...document.querySelectorAll('#recordings tr.track')];
+            const rows = trackRows();
             const status = panel.querySelector('.mb-safe-status');
             const inputs = () => [...document.querySelectorAll('#recordings input.mbtb-isrc-in')];
             if (inputs().length) {
@@ -8717,7 +8725,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 status.textContent = 'Load every disc first.';
                 return;
             }
-            document.querySelectorAll('#recordings #track-recording-assignation thead tr').forEach(head => {
+            (scopeRoot || document).querySelectorAll('#track-recording-assignation thead tr').forEach(head => {
                 head.lastElementChild.before(mbtbEl('th', { className: 'mbtb-isrc-cell' }, 'ISRC'));
             });
             for (const row of rows) {
@@ -8868,11 +8876,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         }
 
         async function runAcoustidMatcher(panel, key, files) {
-            const rows = [...document.querySelectorAll('#recordings tr.track')];
-            const models = releaseTrackModels();
+            const rows = trackRows();
+            const models = scopedModels();
             const status = panel.querySelector('.mb-safe-status');
             clearResults();
-            if (!rows.length || models.length !== rows.length || document.querySelector('#recordings .edit-recording')) {
+            if (!rows.length || models.length !== rows.length || models.some(model => !model) || document.querySelector('#recordings .edit-recording')) {
                 status.textContent = 'Load every disc first.';
                 return;
             }
@@ -8999,16 +9007,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return Object.keys(merged).length;
         }
 
-        function addControls() {
-            if (document.getElementById('mb-safe-recording-matcher')) return true;
-            const table = () => document.getElementById('track-recording-assignation');
-            if (!document.querySelector('#recordings .changes') || !table()) return false;
-            const run = action => () => action(panel);
-            const panel = mbtbEl('span', { id: 'mb-safe-recording-matcher' },
+        // One set of buttons in each medium's heading.
+        function makePanel(fieldset) {
+            const run = action => () => { scopeRoot = fieldset; action(panel); };
+            const panel = mbtbEl('span', { className: 'mb-safe-recording-matcher' },
                 mbtbIconButton('search', 'Match', 'Match unlinked recordings (artist circles + title + max 7 s)',
                     run(runMatcher), 'mb-safe-start'),
                 mbtbIconButton('search', 'ISRC', 'Match by ISRC (exact ISRC only)', run(openIsrcDialog), 'mb-safe-isrc'),
-                mbtbIconButton('search', 'AcoustID', 'Match by AcoustID: pick the folder with this release’s audio files',
+                mbtbIconButton('search', 'AcoustID', 'Match by AcoustID: pick the folder with this medium’s audio files',
                     run(openAcoustidDialog), 'mb-safe-acoustid'),
                 mbtbIconButton('tick', 'Auto', 'Auto-match the highlighted (duplicate) links',
                     run(runHighlightedMatcher), 'mb-safe-highlighted'),
@@ -9020,16 +9026,30 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             panel.querySelector('.mb-safe-stop').hidden = true;
             const status = panel.querySelector('.mb-safe-status');
             new MutationObserver(() => { status.title = status.textContent; }).observe(status, { childList: true });
-            const heading = () => table()?.closest('fieldset')?.querySelector(':scope > legend');
-            heading()?.append(panel);
-            // The editor redraws the heading and table, so put the controls back.
-            new MutationObserver(() => {
-                if (!panel.isConnected) heading()?.append(panel);
-            }).observe(document.getElementById('recordings'), { childList: true, subtree: true });
+            updateGithubCacheButton(panel);
+            return panel;
+        }
+
+        let started = false;
+        function addControls() {
+            if (!document.querySelector('#recordings .changes')) return false;
+            const tables = [...document.querySelectorAll('#recordings #track-recording-assignation')];
+            if (!tables.length) return false;
+            const put = () => {
+                for (const table of document.querySelectorAll('#recordings #track-recording-assignation')) {
+                    const fieldset = table.closest('fieldset');
+                    const legend = fieldset?.querySelector(':scope > legend');
+                    if (legend && !legend.querySelector('.mb-safe-recording-matcher')) legend.append(makePanel(fieldset));
+                }
+            };
+            put();
+            if (started) return true;
+            started = true;
+            // The editor redraws the headings and tables, so put the controls back.
+            new MutationObserver(put).observe(document.getElementById('recordings'), { childList: true, subtree: true });
             updateDuplicateHighlights();
             migrateLocalIsrcChoices();
-            updateGithubCacheButton(panel);
-            syncGithubCacheQuietly(panel);
+            syncGithubCacheQuietly(document.querySelector('.mb-safe-recording-matcher'));
             installManualRecordingEditSupport();
             protectAllLinkedRecordings();
             return true;
