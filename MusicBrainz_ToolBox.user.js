@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.242
+// @version      1.0.243
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25836,19 +25836,19 @@ async function mbtbTags(file) {
         if (String.fromCharCode(...head.subarray(0, 3)) === 'ID3') {
             const version = head[3], size = head[6] << 21 | head[7] << 14 | head[8] << 7 | head[9];
             const tag = await bytes(10, 10 + size);
-            const old = version === 2, head = old ? 6 : 10;
-            for (let at = 0; at + head <= tag.length;) {
+            const old = version === 2, frameHead = old ? 6 : 10;
+            for (let at = 0; at + frameHead <= tag.length;) {
                 const id = String.fromCharCode(...tag.subarray(at, at + (old ? 3 : 4)));
                 const length = old ? tag[at + 3] << 16 | tag[at + 4] << 8 | tag[at + 5]
                     : version === 4 ? tag[at + 4] << 21 | tag[at + 5] << 14 | tag[at + 6] << 7 | tag[at + 7]
                     : new DataView(tag.buffer).getUint32(at + 4);
                 if (!/^[A-Z0-9]{3,4}$/.test(id) || !length) break;
-                const frame = tag.subarray(at + head, at + head + length);
+                const frame = tag.subarray(at + frameHead, at + frameHead + length);
                 if (id === 'TIT2' || id === 'TT2') out.title = decode(frame.subarray(1), frame[0]);
                 if (id === 'TPE1' || id === 'TP1') out.artist = decode(frame.subarray(1), frame[0]);
                 if ((id === 'TPE2' || id === 'TP2') && !out.albumArtist) out.albumArtist = decode(frame.subarray(1), frame[0]);
                 if (id === 'TSRC' || id === 'TRC') out.isrc = decode(frame.subarray(1), frame[0]);
-                at += head + length;
+                at += frameHead + length;
             }
             if (!out.artist && out.albumArtist) out.artist = out.albumArtist;
         } else if (/\.flac$/i.test(file.name)) {
