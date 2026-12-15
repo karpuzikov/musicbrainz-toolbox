@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.241
+// @version      1.0.242
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9074,7 +9074,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     try {
                         const entity = recordingEntityFromWs(recording);
                         track.name(recording.title);
-                        if (entity.artistCredit) track.artistCredit(entity.artistCredit);
+                        if (entity.artistCredit?.names?.length) track.artistCredit(entity.artistCredit);
+                        else if (tags?.artist) track.artistCredit({ names: [{ artist: { entityType: 'artist', name: tags.artist, gid: '', id: null }, name: tags.artist, joinPhrase: '' }] });
                         track.recording(entity);
                         if (typeof track.hasNewRecording === 'function') track.hasNewRecording(false);
                         keepRecordingAssociationLocked(track, entity);
@@ -9229,8 +9230,13 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 const entries = [];
                 for (const [i, print] of prints.entries()) {
                     const item = items[read.indexOf(print)];
-                    const tags = found[i] ? null : (item?.tags?.title || item?.tags?.artist ? item.tags : (item && !item.part ? await mbtbTags(item.file) : null));
-                    entries.push({ recording: found[i], tags, seconds: print.duration });
+                    const tags = item?.tags?.title || item?.tags?.artist ? item.tags : (item && !item.part ? await mbtbTags(item.file) : null);
+                    let recording = found[i];
+                    if (recording && !(recording['artist-credit'] || []).length) {
+                        say(`Loading artists ${i + 1}/${prints.length}`);
+                        try { recording = { ...recording, ...await mbtbWs(`recording/${recording.id}?inc=artist-credits`) }; } catch { /* keep tags as the fallback */ }
+                    }
+                    entries.push({ recording, tags, seconds: print.duration });
                 }
                 const linked = fillTracks(medium, entries,
                     'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.');
@@ -25830,17 +25836,21 @@ async function mbtbTags(file) {
         if (String.fromCharCode(...head.subarray(0, 3)) === 'ID3') {
             const version = head[3], size = head[6] << 21 | head[7] << 14 | head[8] << 7 | head[9];
             const tag = await bytes(10, 10 + size);
-            for (let at = 0; at + 10 <= tag.length;) {
-                const id = String.fromCharCode(...tag.subarray(at, at + 4));
-                const length = version === 4 ? tag[at + 4] << 21 | tag[at + 5] << 14 | tag[at + 6] << 7 | tag[at + 7]
+            const old = version === 2, head = old ? 6 : 10;
+            for (let at = 0; at + head <= tag.length;) {
+                const id = String.fromCharCode(...tag.subarray(at, at + (old ? 3 : 4)));
+                const length = old ? tag[at + 3] << 16 | tag[at + 4] << 8 | tag[at + 5]
+                    : version === 4 ? tag[at + 4] << 21 | tag[at + 5] << 14 | tag[at + 6] << 7 | tag[at + 7]
                     : new DataView(tag.buffer).getUint32(at + 4);
-                if (!/^[A-Z0-9]{4}$/.test(id) || !length) break;
-                const frame = tag.subarray(at + 10, at + 10 + length);
-                if (id === 'TIT2') out.title = decode(frame.subarray(1), frame[0]);
-                if (id === 'TPE1') out.artist = decode(frame.subarray(1), frame[0]);
-                if (id === 'TSRC') out.isrc = decode(frame.subarray(1), frame[0]);
-                at += 10 + length;
+                if (!/^[A-Z0-9]{3,4}$/.test(id) || !length) break;
+                const frame = tag.subarray(at + head, at + head + length);
+                if (id === 'TIT2' || id === 'TT2') out.title = decode(frame.subarray(1), frame[0]);
+                if (id === 'TPE1' || id === 'TP1') out.artist = decode(frame.subarray(1), frame[0]);
+                if ((id === 'TPE2' || id === 'TP2') && !out.albumArtist) out.albumArtist = decode(frame.subarray(1), frame[0]);
+                if (id === 'TSRC' || id === 'TRC') out.isrc = decode(frame.subarray(1), frame[0]);
+                at += head + length;
             }
+            if (!out.artist && out.albumArtist) out.artist = out.albumArtist;
         } else if (/\.flac$/i.test(file.name)) {
             const info = await mbtbFingerprint.flacInfo(file);
             if (info?.comments) {
@@ -25854,6 +25864,7 @@ async function mbtbTags(file) {
                     const name = key.toUpperCase();
                     if (name === 'TITLE' && !out.title) out.title = value.join('=').trim();
                     if (name === 'ARTIST' && !out.artist) out.artist = value.join('=').trim();
+                    if ((name === 'ALBUMARTIST' || name === 'ALBUM ARTIST') && !out.albumArtist) out.albumArtist = value.join('=').trim();
                     if (name === 'ISRC' && !out.isrc) out.isrc = value.join('=').trim();
                 }
             }
@@ -25883,6 +25894,7 @@ async function mbtbTags(file) {
                 at += size;
             }
         }
+        if (!out.artist && out.albumArtist) out.artist = out.albumArtist;
     } catch (error) { console.warn('[MusicBrainz ToolBox] tags unreadable', file.name, error); }
     return out;
 }
