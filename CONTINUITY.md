@@ -553,3 +553,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.244 (Under construction ⚠️): artists from tags were lost because they were set before the editor drew the rows; now waits 600 ms after parsing (checked live). Also: Fill from files now loads missing artist credits for found recordings, reads tags for every track (fallback to album artist, ID3v2.2). NOT RUN with real files.
 
 - 1.0.245 (Under construction ⚠️): Fill from files sets the format to CD (id 1) when the source is an image + CUE and the format is empty. Setting formatID checked live; NOT RUN with real files.
+
+- 1.0.246 (Under construction ⚠️): Matcher alias search (C4) is split into short batches so long alias lists no longer give HTTP 414. NOT RUN on a real release.
