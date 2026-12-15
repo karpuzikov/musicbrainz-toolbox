@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.235
+// @version      1.0.236
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -584,7 +584,10 @@ if (MBTB_ON_MB) (() => {
             return [...new Set(found)];
         }
         if (/remove|delete/.test(location.pathname)) {
-            return (await mbtbOpenEdits(`${type}/${gid}`)).filter(edit => /remove|delete/.test(edit.kind)).map(edit => edit.id);
+            // Removing one image is the same as another edit only if that edit removes the same image.
+            const image = /\/remove-cover-art\/(\d+)/.exec(location.pathname)?.[1];
+            return (await mbtbOpenEdits(`${type}/${gid}`)).filter(edit => /remove|delete/.test(edit.kind)
+                && (!image || new RegExp(`\\b${image}\\b`).test(edit.text))).map(edit => edit.id);
         }
         const changed = fields(form).map(valueOf).filter(value => value && !before?.has(value));
         if (!changed.some(value => value.length > 2)) return [];
@@ -604,7 +607,7 @@ if (MBTB_ON_MB) (() => {
         remember();
         let note = form.querySelector('.mbtb-pending');
         if (!note) {
-            note = mbtbEl('span', { className: 'mbtb-pending', style: 'margin-left:.5em' });
+            note = mbtbEl('span', { className: 'mbtb-pending', style: 'margin-left:.5em; white-space:nowrap' });
             (button || form.lastElementChild || form).after(note);
         }
         if (note.dataset.busy) return;
