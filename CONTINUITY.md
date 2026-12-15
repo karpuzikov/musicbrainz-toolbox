@@ -540,3 +540,6 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 ## 2026-12-15 - v1.0.238 Recording matching buttons on every medium - Under construction ⚠️
 - Match, ISRC, AcoustID, Auto and Unlink now sit in each medium's heading and act on that medium only (AcoustID reads that medium's disc image/files). NOT RUN: a real match on a second medium.
+
+## 2026-12-15 - v1.0.239 Tracklist from audio files ("From files" on each medium of the Add release Tracklist tab) - Under construction ⚠️
+- Fingerprints the medium's files, finds recordings through AcoustID, fills the tracks (titles, artists, lengths) and links the recordings. Files with no recording become blank tracks. NOT RUN in the real editor: parser fill, artist credit from the recording, linking.

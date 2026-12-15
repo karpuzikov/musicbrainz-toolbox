@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.238
+// @version      1.0.239
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9055,6 +9055,130 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return true;
         }
     
+        // ---- Backwards: the audio files first. On the Tracklist tab, "From files" in a
+        // medium fingerprints its files, finds the recordings through AcoustID, and
+        // fills in the tracks (titles, artists, lengths) with those recordings linked.
+        async function fillFromFiles(fieldset, holder, button) {
+            const status = holder.querySelector('.mbtb-ff-status');
+            const say = text => { status.textContent = text; status.title = text; };
+            if (running) return;
+            const editor = PAGE_WINDOW.MB?.releaseEditor;
+            const medium = editor?.rootField?.release?.()?.mediums?.()[[...document.querySelectorAll('fieldset.advanced-medium')].indexOf(fieldset)];
+            const dialog = editor?.trackParserDialog;
+            if (!medium || !dialog) { say('The release editor is unavailable.'); return; }
+            const key = GM_getValue(ACOUSTID_KEY, '');
+            if (!key) {
+                const input = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: 'AcoustID API key',
+                    title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' });
+                input.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' && input.value.trim()) { event.preventDefault(); GM_setValue(ACOUSTID_KEY, input.value.trim()); input.remove(); say('Key saved. Press From files again.'); }
+                    if (event.key === 'Escape') input.remove();
+                });
+                status.after(input);
+                input.focus();
+                return;
+            }
+            // Tracks already entered are replaced: ask once.
+            if (medium.tracks().some(track => String(track.name() || '').trim()) && !button.dataset.armed) {
+                button.dataset.armed = '1';
+                say('Replaces the tracks. Press again.');
+                setTimeout(() => { delete button.dataset.armed; say(''); }, 4000);
+                return;
+            }
+            delete button.dataset.armed;
+            let files;
+            try {
+                files = await pickAudioFiles();
+            } catch (error) { say(`Folder not opened: ${error.message}`); return; }
+            if (!files) return;
+            running = true;
+            PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = true;
+            button.disabled = true;
+            try {
+                say('Opening…');
+                const items = await mbtbDiscImage.expand(files, []);
+                if (!items.length) throw new Error('No audio in that folder.');
+                const read = [];
+                let next = 0, done = 0;
+                const workers = items.some(item => item.part) ? 2 : Math.min(items.length, navigator.hardwareConcurrency || 4, 6);
+                await Promise.all(Array.from({ length: workers }, async () => {
+                    while (next < items.length) {
+                        const i = next++;
+                        try {
+                            read[i] = { ...await mbtbFingerprint.of(items[i].file, items[i].part), name: items[i].name };
+                        } catch (error) {
+                            console.warn('[MusicBrainz ToolBox] unreadable audio file', items[i].name, error);
+                        }
+                        say(`Reading files ${++done}/${items.length}`);
+                    }
+                }));
+                const prints = read.filter(Boolean);
+                if (!prints.length) throw new Error('No readable audio files.');
+                const found = [];
+                for (const [i, print] of prints.entries()) {
+                    say(`Looking up ${i + 1}/${prints.length}`);
+                    let result;
+                    try {
+                        result = await acoustidRecording(key, { title: '', length: 0 }, print);
+                    } catch (error) {
+                        if (error.badKey) { GM_setValue(ACOUSTID_KEY, ''); throw error; }
+                        result = {};
+                    }
+                    found.push(result.candidate || result.choices?.[0] || null);
+                }
+                const credit = recording => (recording['artist-credit'] || []).map(part => `${part.name || part.artist?.name || ''}${part.joinphrase || ''}`).join('');
+                const text = prints.map((print, i) => {
+                    const length = mbtbClock(found[i]?.length || print.duration * 1000);
+                    return found[i]
+                        ? `${i + 1}. ${found[i].title.replace(/ - /g, ' – ')} - ${credit(found[i]).replace(/ - /g, ' – ')} (${length})`
+                        : `${i + 1}. ? (${length})`;
+                }).join('\n');
+                dialog.setMedium(medium);
+                dialog.toBeParsed(text);
+                dialog.parse();
+                if (dialog.error()) throw new Error('The editor could not read the new tracklist.');
+                let linked = 0;
+                for (const [i, track] of medium.tracks().entries()) {
+                    const recording = found[i];
+                    if (!recording) { track.name(''); continue; }
+                    try {
+                        const entity = recordingEntityFromWs(recording);
+                        track.name(recording.title);
+                        if (entity.artistCredit) track.artistCredit(entity.artistCredit);
+                        track.recording(entity);
+                        if (typeof track.hasNewRecording === 'function') track.hasNewRecording(false);
+                        keepRecordingAssociationLocked(track, entity);
+                        linked++;
+                    } catch (error) { console.warn('[MusicBrainz ToolBox] could not link', error); }
+                }
+                needsAttribution = true;
+                attribution = 'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.';
+                appendNoteIfPossible();
+                say(`Done: ${linked} of ${prints.length} found` + (read.length < items.length ? `, ${items.length - read.length} unreadable files` : ''));
+            } catch (error) {
+                say(error.message);
+            } finally {
+                PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = false;
+                running = false;
+                button.disabled = false;
+            }
+        }
+
+        function addFromFilesButtons() {
+            for (const fieldset of document.querySelectorAll('fieldset.advanced-medium')) {
+                const buttons = fieldset.querySelector('.buttons');
+                if (!buttons || buttons.querySelector('.mbtb-ff')) continue;
+                const holder = mbtbEl('span', { className: 'mbtb-ff' });
+                const button = mbtbIconButton('search', 'From files',
+                    'Fill this medium from its audio files: AcoustID finds the recordings, their titles and artists become the tracks, and they are linked',
+                    () => fillFromFiles(fieldset, holder, button), 'mbtb-ff-button');
+                holder.append(button, mbtbEl('span', { className: 'mbtb-ff-status', role: 'status', style: 'margin-left:.5em; font-size:11px' }));
+                buttons.append(holder);
+            }
+        }
+        new MutationObserver(addFromFilesButtons).observe(document.body, { childList: true, subtree: true });
+        addFromFilesButtons();
+
         const noteRoot = document.getElementById('edit-note');
         if (noteRoot) new MutationObserver(appendNoteIfPossible).observe(noteRoot, {childList: true, subtree: true});
         document.getElementById('enter-edit')?.addEventListener('click', appendNoteIfPossible, true);
