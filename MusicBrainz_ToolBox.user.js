@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.246
+// @version      1.0.247
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26170,7 +26170,11 @@ const mbtbMixed = (() => {
                 for (const link of found.querySelectorAll('a[href*="page="]')) {
                     last = Math.max(last, Number(link.getAttribute('href').match(/[?&]page=(\d+)/)?.[1]) || 1);
                 }
-                blocks.push(...[...found.querySelectorAll('.edit-list .edit-details')].map(edit => edit.textContent));
+                // A release lists its recordings' edits too. Renaming a recording
+                // leaves the release's own track title as it was.
+                blocks.push(...[...found.querySelectorAll('.edit-list .edit-details')]
+                    .filter(edit => !key.startsWith('release/') || !edit.querySelector('tr td a')?.getAttribute('href')?.includes('/recording/'))
+                    .map(edit => edit.textContent));
             }
             edits.set(key, blocks);
         })());
