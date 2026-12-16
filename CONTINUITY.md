@@ -567,3 +567,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.251 (Under construction ⚠️): "keep" for mixed-letter words is only a text link by the flagged word (right end of the title cell, after the name on forms); removed from button rows, row action column and the sidebar. Layout tried live with a stand-in link; script NOT RUN there.
 
 - 1.0.252 (Under construction ⚠️): Beatport/MusicBrainz loads retry by themselves instead of asking to reload (release actions, link submission, import sources, repeatable edits, Beatport importer, MusicBrainz logo). Release actions checked on the live release page with two forced failures; other paths NOT RUN.
+
+- 1.0.253 (Under construction ⚠️): fixes 1.0.252, where the release actions stopped with "mbtbUntil is not defined". Checked with the whole script on the live release page (Beatport answers stubbed, two forced failures).
