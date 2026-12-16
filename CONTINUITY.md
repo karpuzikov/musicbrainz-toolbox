@@ -559,3 +559,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.247 (Under construction ⚠️): "Fix mixed letters" no longer hides when the only open edit renames the recording, not the release track title. Filter checked against the live open-edits page; NOT RUN as an installed script.
 
 - 1.0.248 (Under construction ⚠️): "Keep <word>" button saves a mixed-letter word as intended (GM value mbtb-mixed-keep); it is then never underlined or fixed. NOT RUN in the real editor.
+
+- 1.0.249 (Under construction ⚠️): "Update the recording title" is ticked automatically when track and recording titles differ only in capitals/punctuation (skipped if an open recording edit covers it). NOT RUN in the real editor.

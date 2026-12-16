@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.248
+// @version      1.0.249
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26174,7 +26174,12 @@ const mbtbMixed = (() => {
         if (!loading.has(key)) loading.set(key, (async () => {
             const blocks = [];
             for (let page = 1, last = 1; page <= last; page++) {
-                const response = await fetch(`/${key}/open_edits?page=${page}`, { credentials: 'same-origin' });
+                let response;
+                for (;;) {
+                    response = await fetch(`/${key}/open_edits?page=${page}`, { credentials: 'same-origin' }).catch(() => null);
+                    if (response && response.status !== 429 && response.status < 500) break;
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                }
                 if (!response.ok) break;
                 const found = new DOMParser().parseFromString(await response.text(), 'text/html');
                 for (const link of found.querySelectorAll('a[href*="page="]')) {
@@ -26369,7 +26374,35 @@ const mbtbMixed = (() => {
         keepButtons(button, wordsIn(form));
     }
 
+    // "Update the recording title to match the track title" is ticked by
+    // itself when the two differ only in capitals or punctuation. Once per
+    // pair, so unticking it stays; not when an open edit already renames it.
+    const loose = title => String(title).normalize('NFC').toLowerCase().replace(/['’`´]/g, '')
+        .replace(/[\p{P}\p{S}\s]+/gu, ' ').trim();
+    const ticked = new Set();
+    function tickRecordingTitles() {
+        const root = view.MB?.releaseEditor?.rootField;
+        for (const track of (root?.release?.()?.mediums?.() || []).flatMap(medium => medium.tracks())) {
+            const recording = track.hasExistingRecording?.() && track.recording();
+            const title = track.name();
+            if (!recording?.gid || !recording.name || recording.name === title || loose(recording.name) !== loose(title)) continue;
+            const pair = `${track.uniqueID}|${recording.gid}|${title}`;
+            if (ticked.has(pair)) continue;
+            const key = `recording/${recording.gid}`;
+            if (!edits.has(key)) {
+                openEdits(key).then(() => later()).catch(error => console.warn('[MusicBrainz ToolBox] open edits', error));
+                continue;
+            }
+            ticked.add(pair);
+            if (edits.get(key).some(edit => edit.includes(recording.name) && edit.includes(title))) continue;
+            track.updateRecordingTitle(true);
+            const what = 'Changed: recording titles that differed from the track titles only in capitals or punctuation';
+            if (!root.editNote().includes(what)) root.editNote(mbtbNote(root.editNote(), what, SCRIPT));
+        }
+    }
+
     function sync() {
+        if (EDITOR) tickRecordingTitles();
         highlight();
         fields(document.querySelector('#page') || document.body).forEach(underline);
         if (EDITOR) releaseButtons();
