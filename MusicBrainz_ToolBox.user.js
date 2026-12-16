@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.252
+// @version      1.0.253
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -108,6 +108,20 @@ function __mbtbRetryGm(details) {
     };
     issue();
     return { abort() { aborted = true; clearTimeout(timer); current?.abort?.(); } };
+}
+// Runs a load until it works: an unanswered or busy server is asked again every
+// second, anything else (an unreadable page) ever more slowly, up to 30 s.
+async function mbtbUntil(load) {
+    for (let delay = 1000; ;) {
+        try {
+            return await load();
+        } catch (error) {
+            console.warn('[MusicBrainz ToolBox] retrying', error);
+            delay = /HTTP (429|5\d\d)|request failed|timed out|not responding|fetch|network/i.test(error.message)
+                ? 1000 : Math.min(30000, delay * 2);
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
+    }
 }
 {
 const fetch = __mbtbRetryFetch;
@@ -488,20 +502,6 @@ async function mbtbAnswer(url, options = {}) {
         const response = await fetch(url, { credentials: 'same-origin', ...options }).catch(() => null);
         if (response && response.status !== 429 && response.status < 500) return response;
         await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-}
-// Runs a load until it works: an unanswered or busy server is asked again every
-// second, anything else (an unreadable page) ever more slowly, up to 30 s.
-async function mbtbUntil(load) {
-    for (let delay = 1000; ;) {
-        try {
-            return await load();
-        } catch (error) {
-            console.warn('[MusicBrainz ToolBox] retrying', error);
-            delay = /HTTP (429|5\d\d)|request failed|timed out|not responding|fetch|network/i.test(error.message)
-                ? 1000 : Math.min(30000, delay * 2);
-            await new Promise(resolve => setTimeout(resolve, delay));
-        }
     }
 }
 // The open edits of an entity ("recording/<gid>").
@@ -33960,7 +33960,12 @@ Script: ${SCRIPT_URL}`,
                     const open = [];
                     for (const item of left) {
                         const urls = [];
-                        for (const url of item.urls) if (!await mbtbPending(`${item.type}/${item.mbid}`, [url])) urls.push(url);
+                        const edits = await mbtbUntil(async () => {
+                            const response = await __bpMbFetch(`/${item.type}/${item.mbid}/open_edits`, { credentials: 'same-origin' });
+                            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                            return response.text();
+                        });
+                        for (const url of item.urls) if (!edits.includes(url)) urls.push(url);
                         open.push({ ...item, urls });
                     }
                     left = open;
