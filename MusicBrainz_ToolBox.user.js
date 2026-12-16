@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.250
+// @version      1.0.251
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26310,58 +26310,44 @@ const mbtbMixed = (() => {
         button.textContent = `Fixed ${changed}`;
         setTimeout(() => { button.textContent = 'Fix mixed letters'; sync(); }, 1500);
     }
-    // "Keep <word>" after a button or field; a second click takes it back.
-    const justKept = new Set();
+    // "keep “word”" is a text link by the flagged word itself, never a button
+    // in a button group or a sidebar tool; "undo keep" takes it back.
     const wordsIn = root => fields(root).flatMap(input => mbtbMixed.words(input.value));
-    function keepButtons(anchor, words) {
-        const want = [...new Set([...justKept, ...words])].slice(0, 6);
-        const host = anchor.parentElement;
-        const have = [...host.querySelectorAll(':scope > .mbtb-keep')];
-        have.filter(button => !want.includes(button.dataset.word)).forEach(button => button.remove());
-        let last = anchor;
-        for (const word of want) {
-            let button = have.find(other => other.dataset.word === word);
-            if (!button) {
-                button = mbtbEl('button', { type: 'button', className: 'mbtb-keep' });
-                button.dataset.word = word;
-                button.addEventListener('click', () => {
-                    const on = !justKept.has(word);
-                    mbtbMixed.keep(word, on);
-                    justKept[on ? 'add' : 'delete'](word);
-                    sync();
-                });
-                last.after(' ', button);
-            }
-            const label = justKept.has(word) ? `Undo keep ${word}` : `Keep ${word}`;
-            if (button.textContent !== label) button.textContent = label;
-            last = button;
+    function keepLink(host, input, words) {
+        let link = host.querySelector(':scope > .mbtb-keep');
+        if (!words.length && !link?.dataset.undo) { link?.remove(); return null; }
+        if (!link) {
+            link = mbtbEl('a', { href: '#', className: 'mbtb-keep' });
+            link.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                const undo = link.dataset.undo;
+                const list = undo ? undo.split(' ') : link.dataset.words.split(' ');
+                list.forEach(word => mbtbMixed.keep(word, !undo));
+                link.dataset.undo = undo ? '' : list.join(' ');
+                sync();
+            });
+            host.append(link);
         }
+        link.dataset.words = words.join(' ');
+        const label = link.dataset.undo ? 'undo keep' : `keep “${words.join('”, “')}”`;
+        if (link.textContent !== label) link.textContent = label;
+        return link;
     }
-    // In the release editor "Keep" sits in the row of the track whose title or
-    // artist has the mix, with the row's other buttons.
+    // In the release editor it lies at the right end of the title cell,
+    // so no row or button column changes.
     function rowKeeps() {
         for (const row of document.querySelectorAll('#release-editor tr.track')) {
-            const words = [...new Set(wordsIn(row))];
-            let button = row.querySelector('.mbtb-keep');
-            if (!words.length && !button?.dataset.undo) { button?.remove(); continue; }
-            if (!button) {
-                button = mbtbEl('button', { type: 'button', className: 'mbtb-keep' });
-                button.addEventListener('click', () => {
-                    const undo = button.dataset.undo;
-                    const list = undo ? undo.split(' ') : [...new Set(wordsIn(row))];
-                    list.forEach(word => mbtbMixed.keep(word, !undo));
-                    button.dataset.undo = undo ? '' : list.join(' ');
-                    sync();
-                });
-                row.lastElementChild.style.whiteSpace = 'nowrap';
-                row.lastElementChild.append(' ', button);
-            }
-            const label = button.dataset.undo ? 'Undo' : 'Keep';
-            if (button.textContent !== label) button.textContent = label;
-            button.title = `${button.dataset.undo ? 'Point out again' : 'This mix is intended'}: ${button.dataset.undo || words.join(', ')}`;
+            const title = row.querySelector('input.track-name');
+            if (!title) continue;
+            const cell = title.closest('td');
+            const link = keepLink(cell, title, [...new Set(wordsIn(row))]);
+            if (!link) continue;
+            cell.style.position = 'relative';
+            link.style.cssText = `position:absolute;white-space:nowrap;right:8px;top:${title.offsetTop + 2}px`;
         }
         const name = document.querySelector('#release-editor input#name');
-        if (name) keepButtons(name, mbtbMixed.words(name.value));
+        if (name) keepLink(name.parentElement, name, [...new Set(mbtbMixed.words(name.value))]);
     }
     function releaseButtons() {
         rowKeeps();
@@ -26397,7 +26383,7 @@ const mbtbMixed = (() => {
         }
         const hidden = !fields(form).some(input => fixable(editingKey, input.value));
         if (button.hidden !== hidden) button.hidden = hidden;
-        keepButtons(button, wordsIn(form));
+        keepLink(name.parentElement, name, [...new Set(wordsIn(form))]);
     }
 
     // "Update the recording title to match the track title" is ticked by
@@ -26461,17 +26447,12 @@ const mbtbMixed = (() => {
 
     const editorUrl = gid => `/release/${gid}/edit?mbtb-mixed=1`;
     const warn = error => console.warn('[MusicBrainz ToolBox] mixed letters', error);
-    const keepLinks = titles => [...new Set(titles.flatMap(mbtbMixed.words))].slice(0, 6).forEach(word =>
-        mbtbUi.tool({ label: `Keep ${word}`, order: 6, title: 'This mix of letters is intended: stop pointing it out',
-            onClick: () => { mbtbMixed.keep(word, true); location.reload(); } }));
-    const sidebarLink = (label, title, url) => mbtbUi.tool({ label, order: 6, title, onClick: () => location.assign(url) });
     if (MBTB_RELEASE_ID) {
         (async () => {
             const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
             const tracks = release.media.flatMap(medium => medium.tracks || []).map(track => track.title);
             const left = await unfixed(`release/${MBTB_RELEASE_ID}`, [...tracks, release.title]);
             if (!left.length) return;
-            keepLinks(left);
             const count = tracks.filter(title => left.includes(title)).length;
             sidebarLink(`Fix mixed letters (${count || 1})`, 'Open the release editor to check and fix them', editorUrl(MBTB_RELEASE_ID));
         })().catch(warn);
@@ -26490,7 +26471,6 @@ const mbtbMixed = (() => {
             const path = own[0].replace(/\/$/, '');
             unfixed(path.slice(1), [heading]).then(left => {
                 if (left.length) sidebarLink('Fix mixed letters', 'Open the edit form to fix the name', `${path}/edit`);
-                keepLinks(left);
             }).catch(warn);
         }
         return;
