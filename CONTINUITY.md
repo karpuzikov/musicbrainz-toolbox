@@ -575,3 +575,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.255 (Under construction ⚠️): edit note no longer lists tracks that were not matched by ISRC. NOT RUN in the editor.
 
 - 1.0.256 (Under construction ⚠️): release import edit notes say "Imported from <url>". NOT RUN in the editor.
+
+- 1.0.257 (Under construction ⚠️): release actions no longer hang when Beatport lists no tracks in its data: the Beatport page saves them and MusicBrainz reads them; the status says what it is waiting for. MusicBrainz side checked live with the whole script (saved tracks faked); the save on beatport.com NOT RUN.

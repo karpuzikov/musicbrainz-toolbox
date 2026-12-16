@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.256
+// @version      1.0.257
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -111,12 +111,13 @@ function __mbtbRetryGm(details) {
 }
 // Runs a load until it works: an unanswered or busy server is asked again every
 // second, anything else (an unreadable page) ever more slowly, up to 30 s.
-async function mbtbUntil(load) {
+async function mbtbUntil(load, onRetry) {
     for (let delay = 1000; ;) {
         try {
             return await load();
         } catch (error) {
             console.warn('[MusicBrainz ToolBox] retrying', error);
+            onRetry?.(error);
             delay = /HTTP (429|5\d\d)|request failed|timed out|not responding|fetch|network/i.test(error.message)
                 ? 1000 : Math.min(30000, delay * 2);
             await new Promise(resolve => setTimeout(resolve, delay));
@@ -31901,6 +31902,11 @@ function __bpMbGmXmlhttpRequest(details) {
                 );
             }
 
+            // Beatport's data no longer lists a release's tracks, so MusicBrainz pages use these.
+            GM_setValue(`bp-tracks:${release.id}`, tracks.map(track => ({
+                id: track.id, name: track.name || track.track_name, mix: track.mix_name, isrc: track.isrc,
+                length: track.length_ms, artists: [...(track.artists || []), ...(track.remixers || [])],
+            })));
             displayReleaseMetadata(release, tracks);
             const counted = release.beatport_track_count;
             setNativeStatus(counted && counted !== tracks.length
@@ -33775,7 +33781,7 @@ function __bpMbGmXmlhttpRequest(details) {
         return JSON.parse(await get(`https://musicbrainz.org/ws/2/${path}&fmt=json`));
     }
 
-    async function loadBeatport() {
+    async function loadBeatport(say) {
         const html = await get(source);
         const node = new DOMParser().parseFromString(html, 'text/html').getElementById('__NEXT_DATA__');
         const next = JSON.parse(node?.textContent || 'null');
@@ -33783,7 +33789,7 @@ function __bpMbGmXmlhttpRequest(details) {
         if (!release || String(release.id) !== sourceMatch[1]) {
             throw new Error('Could not read the Beatport release data');
         }
-        const tracks = [];
+        const read = [];
         for (const trackUrl of release.tracks || []) {
             const id = String(trackUrl).match(/\/tracks\/(\d+)\/?$/)?.[1];
             if (!id) continue;
@@ -33793,21 +33799,34 @@ function __bpMbGmXmlhttpRequest(details) {
             const data = (json.pageProps?.dehydratedState?.queries || [])
                 .find(query => query?.queryKey?.[0] === `track-details-${id}`)?.state?.data;
             if (!data) throw new Error(`Beatport track ${id} details were not found`);
-            const name = clean(data.track_name);
-            const mix = clean(data.mix_name);
+            read.push({ id: data.track_id, name: data.track_name, mix: data.mix_name, isrc: data.isrc,
+                length: data.track_length_ms, artists: data.artists });
+        }
+        // Without a track list in the data, wait for the Beatport page to read it.
+        while (!read.length) {
+            const saved = GM_getValue(`bp-tracks:${release.id}`, null);
+            if (saved?.length) read.push(...saved);
+            else {
+                say('Open the Beatport release page (or reload it): its tracks are read there.');
+                await __bpMbSleep(1000);
+            }
+        }
+        say('Loading Beatport and MusicBrainz data...');
+        const tracks = read.map(data => {
+            const name = clean(data.name);
+            const mix = clean(data.mix);
             const plain = !mix || /^original mix$/i.test(mix) || normalize(name).endsWith(normalize(`(${mix})`));
-            tracks.push({
-                id: data.track_id,
+            return {
+                id: data.id,
                 // Track data has no slug; derive it the way Beatport builds track URLs.
-                slug: name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+                slug: name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
                     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
                 title: plain ? name : `${name} (${mix})`,
                 isrc: isrcOf(data.isrc),
-                length: Number(data.track_length_ms) || 0,
+                length: Number(data.length) || 0,
                 artists: data.artists || [],
-            });
-        }
-        if (!tracks.length) throw new Error('No Beatport tracks were found');
+            };
+        });
         return { release, tracks };
     }
 
@@ -33848,8 +33867,8 @@ function __bpMbGmXmlhttpRequest(details) {
         return target.href;
     }
 
-    async function collect() {
-        const { release: bp, tracks: bpTracks } = await loadBeatport();
+    async function collect(say) {
+        const { release: bp, tracks: bpTracks } = await loadBeatport(say);
         const release = await mb(`release/${releaseMbid}?inc=recordings+artist-credits+labels+isrcs+url-rels`);
         const mbTracks = (release.media || []).flatMap(medium =>
             (medium.tracks || []).map(track => ({ ...track, medium: medium.position }))
@@ -34040,7 +34059,12 @@ Script: ${SCRIPT_URL}`,
         else (document.getElementById('content') || document.body).prepend(panel);
 
         try {
-            const result = await mbtbUntil(collect);
+            const say = text => { status.textContent = text; };
+            // What is being waited for is shown, never just "Loading".
+            const result = await mbtbUntil(() => collect(say), error => say(
+                /HTTP (429|5\d\d)|request failed|timed out/i.test(error.message)
+                    ? 'Waiting for an answer, asking again...'
+                    : `${error.message.replace(/https?:\S+/g, '').trim()}. Trying again...`));
             const total = result.groups.reduce((sum, group) => sum + group[2].length, 0);
             status.textContent = total
                 ? `${total} missing link(s).`
