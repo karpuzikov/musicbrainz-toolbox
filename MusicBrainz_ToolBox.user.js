@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.251
+// @version      1.0.252
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -488,6 +488,20 @@ async function mbtbAnswer(url, options = {}) {
         const response = await fetch(url, { credentials: 'same-origin', ...options }).catch(() => null);
         if (response && response.status !== 429 && response.status < 500) return response;
         await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+// Runs a load until it works: an unanswered or busy server is asked again every
+// second, anything else (an unreadable page) ever more slowly, up to 30 s.
+async function mbtbUntil(load) {
+    for (let delay = 1000; ;) {
+        try {
+            return await load();
+        } catch (error) {
+            console.warn('[MusicBrainz ToolBox] retrying', error);
+            delay = /HTTP (429|5\d\d)|request failed|timed out|not responding|fetch|network/i.test(error.message)
+                ? 1000 : Math.min(30000, delay * 2);
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
     }
 }
 // The open edits of an entity ("recording/<gid>").
@@ -22165,7 +22179,7 @@ ${lines}
     if (!m) return;
     log.info(`Boot: script running (document.readyState=${document.readyState}, ${Math.round(performance.now())}ms into the page)`);
     const tProbe = since();
-    const sourceProbe = getSourceUrlsForRelease(m[1]).then((s) => {
+    const sourceProbe = mbtbUntil(() => getSourceUrlsForRelease(m[1])).then((s) => {
       log.info(`Boot: source probe done (+${since() - tProbe}ms)`);
       return { sources: s, failed: false };
     }).catch((e) => {
@@ -22635,7 +22649,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const id = String(wanted.id);
         async function read(url) {
             await sleep(1000);
-            const response = await fetch(url, { credentials: 'same-origin' });
+            const response = await mbtbAnswer(url);
             return response.ok ? response.text() : '';
         }
         const parse = text => new DOMParser().parseFromString(text, 'text/html');
@@ -22931,13 +22945,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     if (!heading) return;
 
     async function read(url) {
-        for (let attempt = 0; attempt < 5; attempt++) {
-            await sleep(1100 + attempt * 3000);
-            const response = await fetch(url, { credentials: 'same-origin' });
-            if (response.ok) return response.text();
-            if (response.status === 404) return null;
-        }
-        throw new Error('MusicBrainz is not responding');
+        await sleep(1100);
+        const response = await mbtbAnswer(url);
+        return response.ok ? response.text() : null;
     }
     const json = async url => JSON.parse(await read(url) || 'null');
 
@@ -24574,13 +24584,9 @@ function mbtbArtRank(ticked) {
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     async function read(url) {
-        for (let attempt = 0; attempt < 4; attempt++) {
-            await sleep(1000 + attempt * 4000);
-            const response = await fetch(url, { credentials: 'same-origin' });
-            if (response.ok) return response.text();
-            if (response.status === 404) return null;
-        }
-        throw new Error('MusicBrainz is not responding');
+        await sleep(1000);
+        const response = await mbtbAnswer(url);
+        return response.ok ? response.text() : null;
     }
     const parse = text => new DOMParser().parseFromString(text, 'text/html');
     const credit = (names = []) => JSON.stringify(names.map(name =>
@@ -24650,7 +24656,7 @@ function mbtbArtRank(ticked) {
                 if (/[1-9]\d*\s*no\b/.test(row.querySelector('.vote-count')?.textContent || '')) continue;
                 if (done.has(id) || GM_getValue('repeat-edit-applied:' + id, false)) continue;
                 try {
-                    if (await isEligible(id)) {
+                    if (await mbtbUntil(() => isEligible(id))) {
                         found++;
                         anchor.before(document.importNode(row, true));
                     } else {
@@ -31369,23 +31375,13 @@ function __bpMbGmXmlhttpRequest(details) {
             return;
         }
         if (!Array.isArray(releases)) {
-            const holder = document.getElementById(MB_RELEASE_INDICATOR_ID);
-            if (holder?.dataset.state === 'loading') {
-                holder.dataset.state = 'error';
-                holder.dataset.missing = '1';
-                const retry = document.createElement('a');
-                retry.className = 'beatport-mb-release-search';
-                retry.href = '#';
-                retry.textContent = '!';
-                retry.title = 'MusicBrainz check failed (see console). Click to retry.';
-                retry.setAttribute('aria-label', retry.title);
-                retry.addEventListener('click', event => {
-                    event.preventDefault();
-                    holder.remove();
-                    void updateMusicBrainzReleaseIndicator(release, serial, true);
-                });
-                holder.replaceChildren(retry);
-            }
+            // The spinner stays; MusicBrainz is asked again.
+            setTimeout(() => {
+                if (serial !== processSerial) return;
+                const holder = document.getElementById(MB_RELEASE_INDICATOR_ID);
+                if (holder?.dataset.state === 'loading') holder.remove();
+                void updateMusicBrainzReleaseIndicator(release, serial, true);
+            }, 1000);
             return;
         }
 
@@ -31912,15 +31908,20 @@ function __bpMbGmXmlhttpRequest(details) {
             setNativeStatus(counted && counted !== tracks.length
                 ? `Beatport counts ${counted} tracks; its page lists ${tracks.length}. Check before importing.` : '');
             installIdleUi(release, trackResults, serial);
+            retryDelay = 1000;
             currentReleaseForIndicator = {release, serial};
             void updateMusicBrainzReleaseIndicator(release, serial);
         } catch (error) {
             console.error('[Beatport MB Importer]', error);
             if (serial !== processSerial) return;
             makeUiBox();
-            setNativeStatus(`Importer error: ${error.message}`);
+            const busy = /HTTP (429|5\d\d)|fetch|network|timed out/i.test(error.message);
+            setNativeStatus(busy ? 'Loading Beatport data…' : error.message);
+            retryDelay = busy ? 1000 : Math.min(30000, retryDelay * 2);
+            setTimeout(() => { if (serial === processSerial) run(); }, retryDelay);
         }
     }
+    let retryDelay = 1000;
 
     let lastUrl = '';
     let lastUiRepairAt = 0;
@@ -33906,6 +33907,7 @@ function __bpMbGmXmlhttpRequest(details) {
     async function submitLinks(items, onProgress) {
         for (let offset = 0; offset < items.length; offset += 25) {
             const batch = items.slice(offset, offset + 25);
+            if (!batch.some(item => item.urls.length)) { onProgress(offset + batch.length); continue; }
             await __bpMbSleep(1100);
             const response = await __bpMbFetch('/ws/js/edit/create', {
                 method: 'POST',
@@ -33950,17 +33952,28 @@ Script: ${SCRIPT_URL}`,
         button.addEventListener('click', async () => {
             button.disabled = true;
             status.textContent = `Submitting 0/${items.length}...`;
-            try {
-                await submitLinks(items, done => {
-                    status.textContent = `Submitting ${done}/${items.length}...`;
+            let sent = 0, retrying = false;
+            await mbtbUntil(async () => {
+                let left = items.slice(sent);
+                if (retrying) {
+                    // An unanswered batch may have arrived: send only what no open edit has.
+                    const open = [];
+                    for (const item of left) {
+                        const urls = [];
+                        for (const url of item.urls) if (!await mbtbPending(`${item.type}/${item.mbid}`, [url])) urls.push(url);
+                        open.push({ ...item, urls });
+                    }
+                    left = open;
+                }
+                retrying = true;
+                const start = sent;
+                await submitLinks(left, done => {
+                    sent = start + done;
+                    status.textContent = `Submitting ${sent}/${items.length}...`;
                 });
-                status.textContent = `Done: ${items.length} link(s) submitted.`;
-                button.remove();
-            } catch (error) {
-                console.error('[Beatport MB Importer] Link submission failed', error);
-                // Reloading recomputes what is still missing, so nothing is sent twice.
-                status.textContent = `Submission failed (${error.message}). Reload the page to retry the rest.`;
-            }
+            });
+            status.textContent = `Done: ${items.length} link(s) submitted.`;
+            button.remove();
         });
     }
 
@@ -33998,7 +34011,7 @@ Script: ${SCRIPT_URL}`,
         else (document.getElementById('content') || document.body).prepend(panel);
 
         try {
-            const result = await collect();
+            const result = await mbtbUntil(collect);
             const total = result.groups.reduce((sum, group) => sum + group[2].length, 0);
             status.textContent = total
                 ? `${total} missing link(s).`
@@ -34034,7 +34047,7 @@ Script: ${SCRIPT_URL}`,
             }
         } catch (error) {
             console.error('[Beatport MB Importer] Release actions failed', error);
-            status.textContent = `Release actions failed: ${error.message}. Reload the page to retry.`;
+            status.textContent = `Release actions stopped: ${error.message}`;
         }
     }
 
