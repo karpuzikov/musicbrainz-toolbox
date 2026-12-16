@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.257
+// @version      1.0.258
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -31902,11 +31902,14 @@ function __bpMbGmXmlhttpRequest(details) {
                 );
             }
 
-            // Beatport's data no longer lists a release's tracks, so MusicBrainz pages use these.
-            GM_setValue(`bp-tracks:${release.id}`, tracks.map(track => ({
-                id: track.id, name: track.name || track.track_name, mix: track.mix_name, isrc: track.isrc,
-                length: track.length_ms, artists: [...(track.artists || []), ...(track.remixers || [])],
-            })));
+            // For the release actions on MusicBrainz: only this page can read the release.
+            GM_setValue(`bp-release:${release.id}`, {
+                release: { id: release.id, artists: release.artists || [], label: release.label || null },
+                tracks: tracks.map(track => ({
+                    id: track.id, name: track.name || track.track_name, mix: track.mix_name, isrc: track.isrc,
+                    length: track.length_ms, artists: [...(track.artists || []), ...(track.remixers || [])],
+                })),
+            });
             displayReleaseMetadata(release, tracks);
             const counted = release.beatport_track_count;
             setNativeStatus(counted && counted !== tracks.length
@@ -33781,37 +33784,16 @@ function __bpMbGmXmlhttpRequest(details) {
         return JSON.parse(await get(`https://musicbrainz.org/ws/2/${path}&fmt=json`));
     }
 
+    // What the Beatport release page saved. It is not fetched from here:
+    // Beatport does not give this page a readable release.
     async function loadBeatport(say) {
-        const html = await get(source);
-        const node = new DOMParser().parseFromString(html, 'text/html').getElementById('__NEXT_DATA__');
-        const next = JSON.parse(node?.textContent || 'null');
-        const release = next?.props?.pageProps?.release;
-        if (!release || String(release.id) !== sourceMatch[1]) {
-            throw new Error('Could not read the Beatport release data');
+        let saved;
+        while (!(saved = GM_getValue(`bp-release:${sourceMatch[1]}`, null))?.tracks?.length) {
+            say('Open the Beatport release page (or reload it): it is read there.');
+            await __bpMbSleep(1000);
         }
-        const read = [];
-        for (const trackUrl of release.tracks || []) {
-            const id = String(trackUrl).match(/\/tracks\/(\d+)\/?$/)?.[1];
-            if (!id) continue;
-            const json = JSON.parse(await get(
-                `https://www.beatport.com/_next/data/${next.buildId}/en/track/track/${id}.json?id=${id}`
-            ));
-            const data = (json.pageProps?.dehydratedState?.queries || [])
-                .find(query => query?.queryKey?.[0] === `track-details-${id}`)?.state?.data;
-            if (!data) throw new Error(`Beatport track ${id} details were not found`);
-            read.push({ id: data.track_id, name: data.track_name, mix: data.mix_name, isrc: data.isrc,
-                length: data.track_length_ms, artists: data.artists });
-        }
-        // Without a track list in the data, wait for the Beatport page to read it.
-        while (!read.length) {
-            const saved = GM_getValue(`bp-tracks:${release.id}`, null);
-            if (saved?.length) read.push(...saved);
-            else {
-                say('Open the Beatport release page (or reload it): its tracks are read there.');
-                await __bpMbSleep(1000);
-            }
-        }
-        say('Loading Beatport and MusicBrainz data...');
+        const { release, tracks: read } = saved;
+        say('Loading MusicBrainz data...');
         const tracks = read.map(data => {
             const name = clean(data.name);
             const mix = clean(data.mix);
