@@ -569,3 +569,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.252 (Under construction ⚠️): Beatport/MusicBrainz loads retry by themselves instead of asking to reload (release actions, link submission, import sources, repeatable edits, Beatport importer, MusicBrainz logo). Release actions checked on the live release page with two forced failures; other paths NOT RUN.
 
 - 1.0.253 (Under construction ⚠️): fixes 1.0.252, where the release actions stopped with "mbtbUntil is not defined". Checked with the whole script on the live release page (Beatport answers stubbed, two forced failures).
+
+- 1.0.254 (Under construction ⚠️): the Add release "Check recordings" warning is one short line grouped by reason; ISRCs with no recording yet are no longer listed. Text function tested in node; NOT RUN on the editor page.
