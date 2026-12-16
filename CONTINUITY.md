@@ -573,3 +573,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.254 (Under construction ⚠️): the Add release "Check recordings" warning is one short line grouped by reason; ISRCs with no recording yet are no longer listed. Text function tested in node; NOT RUN on the editor page.
 
 - 1.0.255 (Under construction ⚠️): edit note no longer lists tracks that were not matched by ISRC. NOT RUN in the editor.
+
+- 1.0.256 (Under construction ⚠️): release import edit notes say "Imported from <url>". NOT RUN in the editor.
