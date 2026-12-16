@@ -561,3 +561,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.248 (Under construction ⚠️): "Keep <word>" button saves a mixed-letter word as intended (GM value mbtb-mixed-keep); it is then never underlined or fixed. NOT RUN in the real editor.
 
 - 1.0.249 (Under construction ⚠️): "Update the recording title" is ticked automatically when track and recording titles differ only in capitals/punctuation (skipped if an open recording edit covers it). NOT RUN in the real editor.
+
+- 1.0.250 (Under construction ⚠️): in the release editor "Keep" moved from the tool button row into the track row it belongs to. Layout tried live with a stand-in button; the script itself NOT RUN there.
