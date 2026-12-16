@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.249
+// @version      1.0.250
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26337,7 +26337,34 @@ const mbtbMixed = (() => {
             last = button;
         }
     }
+    // In the release editor "Keep" sits in the row of the track whose title or
+    // artist has the mix, with the row's other buttons.
+    function rowKeeps() {
+        for (const row of document.querySelectorAll('#release-editor tr.track')) {
+            const words = [...new Set(wordsIn(row))];
+            let button = row.querySelector('.mbtb-keep');
+            if (!words.length && !button?.dataset.undo) { button?.remove(); continue; }
+            if (!button) {
+                button = mbtbEl('button', { type: 'button', className: 'mbtb-keep' });
+                button.addEventListener('click', () => {
+                    const undo = button.dataset.undo;
+                    const list = undo ? undo.split(' ') : [...new Set(wordsIn(row))];
+                    list.forEach(word => mbtbMixed.keep(word, !undo));
+                    button.dataset.undo = undo ? '' : list.join(' ');
+                    sync();
+                });
+                row.lastElementChild.style.whiteSpace = 'nowrap';
+                row.lastElementChild.append(' ', button);
+            }
+            const label = button.dataset.undo ? 'Undo' : 'Keep';
+            if (button.textContent !== label) button.textContent = label;
+            button.title = `${button.dataset.undo ? 'Point out again' : 'This mix is intended'}: ${button.dataset.undo || words.join(', ')}`;
+        }
+        const name = document.querySelector('#release-editor input#name');
+        if (name) keepButtons(name, mbtbMixed.words(name.value));
+    }
     function releaseButtons() {
+        rowKeeps();
         const count = Math.max(releaseFields().filter(input => fixable(editingKey, input.value)).length, recordingFixes().length);
         const label = `Fix mixed letters (${count})`;
         for (const swap of document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')) {
@@ -26349,7 +26376,6 @@ const mbtbMixed = (() => {
             }
             if (button.hidden === Boolean(count)) button.hidden = !count;
             if (count && !button.textContent.startsWith('Fixed') && button.textContent !== label) button.textContent = label;
-            keepButtons(button, wordsIn(document.querySelector('#release-editor')));
         }
     }
 
