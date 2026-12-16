@@ -577,3 +577,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.256 (Under construction ⚠️): release import edit notes say "Imported from <url>". NOT RUN in the editor.
 
 - 1.0.257 (Under construction ⚠️): release actions no longer hang when Beatport lists no tracks in its data: the Beatport page saves them and MusicBrainz reads them; the status says what it is waiting for. MusicBrainz side checked live with the whole script (saved tracks faked); the save on beatport.com NOT RUN.
+
+- 1.0.258 (Under construction ⚠️): release actions use only what the Beatport release page saves (no fetch of Beatport from MusicBrainz). Whole script run on beatport.com (14 tracks saved) and on the MusicBrainz release page with that data (17 links, 13 ISRCs, no errors); GM storage stubbed, NOT RUN under Tampermonkey.
