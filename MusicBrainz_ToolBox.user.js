@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.253
+// @version      1.0.254
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -32172,6 +32172,30 @@ function __bpMbGmXmlhttpRequest(details) {
         }
     }
 
+    // One short line: track numbers grouped by what needs a look. An ISRC that
+    // no recording has yet is normal for a new release and is not mentioned
+    // (those rows are still marked on the Recordings tab).
+    function isrcWarningText(missed) {
+        const groups = new Map();
+        for (const track of missed) {
+            if (!track.recordingId && (!track.reason || track.reason === 'No recording is linked to this ISRC')) continue;
+            if (!groups.has(track.reason)) groups.set(track.reason, []);
+            groups.get(track.reason).push(track.index + 1);
+        }
+        const ranges = numbers => numbers.reduce((runs, n) => {
+            const last = runs[runs.length - 1];
+            if (last && last[1] === n - 1) last[1] = n;
+            else runs.push([n, n]);
+            return runs;
+        }, []).map(([a, b]) => a === b ? `${a}` : `${a}–${b}`).join(', ');
+        const short = reason => reason
+            .replace(/^ISRC is linked to multiple recordings.*/, 'several recordings share the ISRC')
+            .replace(/^ISRC is linked to (\d+) recordings, but none.*/, 'ISRC recordings have other titles');
+        return groups.size
+            ? `⚠ Check recordings: ${[...groups].map(([reason, numbers]) => `${ranges(numbers)} (${short(reason)})`).join('; ')}`
+            : '';
+    }
+
     // Tracks the import could not match by ISRC: said next to the page heading,
     // and their rows stay marked whatever recording they get.
     const notByIsrc = new Set(); // track index
@@ -32188,12 +32212,14 @@ function __bpMbGmXmlhttpRequest(details) {
                 const heading = document.querySelector('#content h1, #page h1');
                 if (!heading) return;
                 missed.forEach(track => notByIsrc.add(track.index));
-                const warning = document.createElement('span');
-                warning.className = 'error';
-                warning.style.cssText = 'margin-left:12px;font-size:13px;font-weight:bold;vertical-align:middle';
-                warning.textContent = `⚠ Check recordings: ${missed.map(track => `${track.index + 1}. ${track.title} (${
-                    track.recordingId ? track.reason : `not matched by ISRC${track.reason ? `: ${track.reason}` : ''}`})`).join('; ')}`;
-                heading.append(warning);
+                const text = isrcWarningText(missed);
+                if (text) {
+                    const warning = document.createElement('span');
+                    warning.className = 'error';
+                    warning.style.cssText = 'margin-left:12px;font-size:13px;font-weight:bold;vertical-align:middle';
+                    warning.textContent = text;
+                    heading.append(warning);
+                }
                 updateUnlinkedHighlights();
                 return;
             }
