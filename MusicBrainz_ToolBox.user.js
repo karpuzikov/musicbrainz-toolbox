@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.259
+// @version      1.0.260
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26406,8 +26406,8 @@ const mbtbMixed = (() => {
         button.textContent = `Fixed ${changed}`;
         setTimeout(() => { button.textContent = 'Fix mixed letters'; sync(); }, 1500);
     }
-    // "keep “word”" is a text link by the flagged word itself, never a button
-    // in a button group or a sidebar tool; "undo keep" takes it back.
+    // "keep “word”" is a text link, never a button in a button group or a
+    // sidebar tool; "undo keep" takes it back.
     const wordsIn = root => fields(root).flatMap(input => mbtbMixed.words(input.value));
     function keepLink(host, input, words) {
         let link = host.querySelector(':scope > .mbtb-keep');
@@ -26430,17 +26430,37 @@ const mbtbMixed = (() => {
         if (link.textContent !== label) link.textContent = label;
         return link;
     }
-    // In the release editor it lies at the right end of the title cell,
-    // so no row or button column changes.
+    // In the release editor the flagged words of a medium are listed in one
+    // line under its tracklist (outside the table and the button rows).
     function rowKeeps() {
-        for (const row of document.querySelectorAll('#release-editor tr.track')) {
-            const title = row.querySelector('input.track-name');
-            if (!title) continue;
-            const cell = title.closest('td');
-            const link = keepLink(cell, title, [...new Set(wordsIn(row))]);
-            if (!link) continue;
-            cell.style.position = 'relative';
-            link.style.cssText = `position:absolute;white-space:nowrap;right:8px;top:${title.offsetTop + 2}px`;
+        for (const fieldset of document.querySelectorAll('#release-editor fieldset.advanced-medium')) {
+            let line = fieldset.nextElementSibling?.classList.contains('mbtb-keeps') ? fieldset.nextElementSibling : null;
+            const found = [...new Set([...fieldset.querySelectorAll('tr.track')].flatMap(wordsIn))];
+            const undone = (line?.dataset.undo || '').split(' ').filter(Boolean);
+            const signature = `${found.join(' ')}|${undone.join(' ')}`;
+            if (!found.length && !undone.length) { line?.remove(); continue; }
+            if (!line) {
+                line = mbtbEl('p', { className: 'mbtb-keeps', style: 'margin:.3em 0 .6em' });
+                fieldset.after(line);
+            }
+            if (line.dataset.signature === signature) continue;
+            line.dataset.signature = signature;
+            line.replaceChildren('Mixed letters: ');
+            const add = (word, undo) => {
+                const link = mbtbEl('a', { href: '#' }, `${undo ? 'undo keep' : 'keep'} “${word}”`);
+                link.addEventListener('click', event => {
+                    event.preventDefault();
+                    mbtbMixed.keep(word, !undo);
+                    const list = (line.dataset.undo || '').split(' ').filter(Boolean).filter(item => item !== word);
+                    if (!undo) list.push(word);
+                    line.dataset.undo = list.join(' ');
+                    sync();
+                });
+                if (line.childNodes.length > 1) line.append(' · ');
+                line.append(link);
+            };
+            found.forEach(word => add(word, false));
+            undone.filter(word => !found.includes(word)).forEach(word => add(word, true));
         }
         const name = document.querySelector('#release-editor input#name');
         if (name) keepLink(name.parentElement, name, [...new Set(mbtbMixed.words(name.value))]);
