@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.262
+// @version      1.0.263
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -8772,7 +8772,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         // acoustid.org which recordings have them, link those.
         const ACOUSTID_KEY = 'acoustid-api-key';
         // Audio the page cannot decode (seen in the last folder), so "no audio" can say why.
-        const UNREADABLE = /\.(ape|wv|tta|tak|dsf|dff|wma|mpc|ac3|dts|alac)$/i;
+        const UNREADABLE = /\.(wv|tta|tak|dsf|dff|wma|mpc|ac3|dts)$/i;
         let skippedAudio = [];
         const noAudio = () => skippedAudio.length
             ? `Cannot read ${[...new Set(skippedAudio.map(name => name.split('.').pop().toUpperCase()))].join('/')} files (${skippedAudio[0].split('/').pop()}). Use FLAC, WAV, MP3, M4A or OGG.`
@@ -25419,6 +25419,173 @@ const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/
     .replace(/[‘’´`]/g, "'").replace(/[“”„]/g, '"').replace(/[‐-―]/g, '-').replace(/\s+/g, ' ').trim();
 
 // ---------------------------------------------------------------------------
+// Monkey's Audio (.ape): decoded here, in a worker, written from the published
+// format (version 3.98 and later, 16-bit stereo, every compression level).
+// Checked sample for sample against another decoder on a "Normal" file.
+// Monkey's Audio (APE) decoder, written from the published format description
+// (files of version 3.98 and later, 16-bit stereo). Returns an object with
+// parse(head) and frame(info, bytes, index, from) helpers.
+function mbtbApeCore() {
+    const COUNTS = [0, 19578, 36160, 48417, 56323, 60899, 63265, 64435, 64971, 65232, 65351, 65416, 65447, 65466, 65476, 65482, 65485, 65488, 65490, 65491, 65492, 65493];
+    const DIFFS = [19578, 16582, 12257, 7906, 4576, 2366, 1170, 536, 261, 119, 65, 31, 19, 10, 6, 3, 3, 2, 1, 1, 1];
+    const ORDERS = [[0, 0, 0], [16, 0, 0], [64, 0, 0], [32, 256, 0], [16, 256, 1280]];
+    const FRACS = [[0, 0, 0], [11, 0, 0], [11, 0, 0], [10, 13, 0], [11, 13, 15]];
+    const sign = x => (x < 0 ? -1 : x > 0 ? 1 : 0);
+
+    function parse(bytes) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        if (String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== 'MAC ') throw new Error('Not a Monkey’s Audio file.');
+        const version = view.getUint16(4, true);
+        if (version < 3980) throw new Error(`Monkey’s Audio version ${version / 1000} is too old.`);
+        const descriptor = view.getUint32(8, true), header = view.getUint32(12, true), seekBytes = view.getUint32(16, true);
+        const at = descriptor;
+        const info = {
+            version, level: view.getUint16(at, true), flags: view.getUint16(at + 2, true), blocks: view.getUint32(at + 4, true),
+            finalBlocks: view.getUint32(at + 8, true), frames: view.getUint32(at + 12, true), bits: view.getUint16(at + 16, true),
+            channels: view.getUint16(at + 18, true), rate: view.getUint32(at + 20, true), tail: view.getUint32(32, true),
+            seekAt: descriptor + header, seekBytes, seek: [],
+        };
+        for (let i = 0; i < info.frames && (i + 1) * 4 <= seekBytes && info.seekAt + i * 4 + 4 <= bytes.length; i++) {
+            info.seek.push(view.getUint32(info.seekAt + i * 4, true));
+        }
+        info.length = info.frames ? (info.frames - 1) * info.blocks + info.finalBlocks : 0;
+        return info;
+    }
+
+    // One frame: data = the file's bytes from seek[index] (at least up to the next frame).
+    // Returns { left, right } Int32Arrays of `count` samples.
+    function frame(info, data, skip, count) {
+        if (info.bits !== 16 || info.channels !== 2) throw new Error('Only 16-bit stereo Monkey’s Audio is supported.');
+        // Words are stored with the bytes of every 4 reversed.
+        const size = (data.length + skip + 3) & ~3;
+        const bytes = new Uint8Array(size);
+        const aligned = new Uint8Array(size); aligned.set(data, skip);
+        for (let i = 0; i < size; i += 4) { bytes[i] = aligned[i + 3]; bytes[i + 1] = aligned[i + 2]; bytes[i + 2] = aligned[i + 1]; bytes[i + 3] = aligned[i]; }
+        let ptr = skip;
+        const crc = ((bytes[ptr] << 24) | (bytes[ptr + 1] << 16) | (bytes[ptr + 2] << 8) | bytes[ptr + 3]) >>> 0; ptr += 4;
+        let flags = 0;
+        if (crc & 0x80000000) { flags = ((bytes[ptr] << 24) | (bytes[ptr + 1] << 16) | (bytes[ptr + 2] << 8) | bytes[ptr + 3]) >>> 0; ptr += 4; }
+        ptr++; // the first 8 bits are ignored
+
+        // ---- range decoder
+        let low, range, help, buffer;
+        buffer = bytes[ptr++]; low = buffer >> 1; range = 128;
+        const normalize = () => {
+            while (range <= 0x800000) {
+                buffer = (buffer << 8) >>> 0;
+                if (ptr < size) buffer = (buffer + bytes[ptr++]) >>> 0;
+                low = ((low * 256) + ((buffer >>> 1) & 0xFF)) >>> 0;
+                range = (range * 256) >>> 0;
+            }
+        };
+        const culShift = shift => { normalize(); help = Math.floor(range / (1 << shift)); if (shift === 16) help = range >>> 16; return Math.floor(low / help); };
+        const update = (sy, lt) => { low -= help * lt; range = help * sy; };
+        const bits = n => { const sym = culShift(n); update(1, sym); return sym; };
+        const symbol = () => {
+            const cf = culShift(16);
+            if (cf > 65492) { update(1, cf); return cf - 65535 + 63; }
+            let s = 0;
+            while (COUNTS[s + 1] <= cf) s++;
+            update(DIFFS[s], COUNTS[s]);
+            return s;
+        };
+        const rice = { k: 10, ksum: (1 << 10) * 16 };
+        const culFreq = total => { normalize(); help = Math.floor(range / total); return Math.floor(low / help); };
+        const value = r => {
+            let overflow = symbol();
+            const pivot = Math.max(r.ksum >> 5, 1);
+            if (overflow === 63) { overflow = bits(16) * 65536; overflow += bits(16); }
+            let base;
+            if (pivot < 0x10000) { base = culFreq(pivot); update(1, base); }
+            else {
+                let high = pivot, extra = 0;
+                while (high > 0xFFFF) { high = Math.floor(high / 2); extra++; }
+                high = culFreq(high + 1); update(1, high);
+                const low2 = culFreq(Math.pow(2, extra)); update(1, low2);
+                base = high * Math.pow(2, extra) + low2;
+            }
+            const x = base + overflow * pivot;
+            r.ksum += Math.floor((x + 1) / 2) - ((r.ksum + 16) >> 5);
+            return (x & 1) ? Math.floor(x / 2) + 1 : -Math.floor(x / 2);
+        };
+        const riceY = rice, riceX = { k: 10, ksum: (1 << 10) * 16 };
+        const Y = new Int32Array(count), X = new Int32Array(count);
+        const silence = (flags & 3) === 3;
+        if (!silence) for (let i = 0; i < count; i++) { Y[i] = value(riceY); X[i] = value(riceX);}
+
+        // ---- NN filters (reset for every frame)
+        const set = ORDERS[Math.floor(info.level / 1000) - 1];
+        const fracs = FRACS[Math.floor(info.level / 1000) - 1];
+        for (let level = 0; level < 3 && set[level]; level++) {
+            for (const data of [Y, X]) nn(data, set[level], fracs[level]);
+        }
+        function nn(data, order, frac) {
+            const total = data.length;
+            const delay = new Int16Array(order + total + 8), adapt = new Int16Array(order + total + 8), coeffs = new Int16Array(order);
+            let avg = 0, pos = order;
+            for (let t = 0; t < total; t++, pos++) {
+                const input = data[t];
+                let acc = 0;
+                for (let j = 0; j < order; j++) acc += coeffs[j] * delay[pos - order + j];
+                const direction = -sign(input);
+                if (direction) for (let j = 0; j < order; j++) coeffs[j] += direction * adapt[pos - order + j];
+                let res = (((acc | 0) + (1 << (frac - 1))) >> frac) + input | 0;
+                data[t] = res;
+                delay[pos] = res > 32767 ? 32767 : res < -32768 ? -32768 : res;
+                const abs = Math.abs(res);
+                if (abs > avg * 3) adapt[pos] = ((res >> 25) & 64) - 32;
+                else if (abs > Math.trunc(avg * 4 / 3)) adapt[pos] = ((res >> 26) & 32) - 16;
+                else if (abs) adapt[pos] = ((res >> 27) & 16) - 8;
+                else adapt[pos] = 0;
+                avg += Math.trunc((abs - avg) / 16);
+                adapt[pos - 1] >>= 1; adapt[pos - 2] >>= 1; adapt[pos - 8] >>= 1;
+            }
+        }
+
+        // ---- stage 1 / 2 predictor and stereo
+        const HIST = 512, PRED = 50, ORD = 8;
+        const YDA = 18 + ORD * 4, YDB = 18 + ORD * 3, XDA = 18 + ORD * 2, XDB = 18 + ORD;
+        const YAA = 18, XAA = 14, YAB = 10, XAB = 5;
+        const hist = new Int32Array(HIST + PRED + 8);
+        let b = 0;
+        const lastA = [0, 0], filterA = [0, 0], filterB = [0, 0];
+        const coeffsA = [new Int32Array([360, 317, -109, 98]), new Int32Array([360, 317, -109, 98])];
+        const coeffsB = [new Int32Array(5), new Int32Array(5)];
+        const step = (decoded, f, dA, dB, aA, aB) => {
+            hist[b + dA] = lastA[f];
+            hist[b + aA] = sign(hist[b + dA]);
+            hist[b + dA - 1] = (hist[b + dA] - hist[b + dA - 1]) | 0;
+            hist[b + aA - 1] = sign(hist[b + dA - 1]);
+            const cA = coeffsA[f], cB = coeffsB[f];
+            const predA = (Math.imul(hist[b + dA], cA[0]) + Math.imul(hist[b + dA - 1], cA[1]) + Math.imul(hist[b + dA - 2], cA[2]) + Math.imul(hist[b + dA - 3], cA[3])) | 0;
+            hist[b + dB] = (filterA[f ^ 1] - ((Math.imul(filterB[f], 31)) >> 5)) | 0;
+            hist[b + aB] = sign(hist[b + dB]);
+            hist[b + dB - 1] = (hist[b + dB] - hist[b + dB - 1]) | 0;
+            hist[b + aB - 1] = sign(hist[b + dB - 1]);
+            filterB[f] = filterA[f ^ 1];
+            const predB = (Math.imul(hist[b + dB], cB[0]) + Math.imul(hist[b + dB - 1], cB[1]) + Math.imul(hist[b + dB - 2], cB[2]) + Math.imul(hist[b + dB - 3], cB[3]) + Math.imul(hist[b + dB - 4], cB[4])) | 0;
+            lastA[f] = (decoded + (((predA + (predB >> 1)) | 0) >> 10)) | 0;
+            filterA[f] = (lastA[f] + ((Math.imul(filterA[f], 31)) >> 5)) | 0;
+            const s = sign(decoded);
+            cA[0] += hist[b + aA] * s; cA[1] += hist[b + aA - 1] * s; cA[2] += hist[b + aA - 2] * s; cA[3] += hist[b + aA - 3] * s;
+            cB[0] += hist[b + aB] * s; cB[1] += hist[b + aB - 1] * s; cB[2] += hist[b + aB - 2] * s; cB[3] += hist[b + aB - 3] * s; cB[4] += hist[b + aB - 4] * s;
+            return filterA[f];
+        };
+        const left = new Int32Array(count), right = new Int32Array(count);
+        for (let i = 0; i < count; i++) {
+            const y = step(Y[i], 0, YDA, YDB, YAA, YAB);
+            const x = step(X[i], 1, XDA, XDB, XAA, XAB);
+            const l = x - Math.trunc(y / 2);
+            left[i] = l; right[i] = l + y;
+            b++;
+            if (b === HIST) { hist.copyWithin(0, b, b + PRED); b = 0; }
+        }
+        return { left, right };
+    }
+    return { parse, frame };
+}
+
+// ---------------------------------------------------------------------------
 // AcoustID fingerprints of files on this computer, made in the page. Apple
 // Lossless is decoded here (after Apple's ALAC reference decoder, Apache 2.0);
 // everything else by the browser. The fingerprint is Chromaprint's default
@@ -25787,6 +25954,66 @@ function engine() {
 }
     // ---- Parts of a disc image.
     const CUT = 122; // seconds: the fingerprint looks at the first 120
+    // ---- Monkey's Audio: only the frames of the stretch needed are decoded.
+    const apeInfos = new WeakMap();
+    async function apeInfo(file) {
+        if (!apeInfos.has(file)) {
+            apeInfos.set(file, (async () => {
+                const first = new DataView((await file.slice(0, 24).arrayBuffer()));
+                const total = first.getUint32(8, true) + first.getUint32(12, true) + first.getUint32(16, true);
+                const info = mbtbApeCore().parse(new Uint8Array(await file.slice(0, total + 8).arrayBuffer()));
+                info.end = file.size;
+                return info;
+            })());
+        }
+        return apeInfos.get(file);
+    }
+    async function apeAudio(file, from, to) {
+        const info = await apeInfo(file);
+        const total = info.length / info.rate, end = Math.min(to, total);
+        const wantFrom = Math.round(from * info.rate), wantTo = Math.round(Math.min(end, from + CUT) * info.rate);
+        const firstFrame = Math.floor(wantFrom / info.blocks), lastFrame = Math.min(info.frames - 1, Math.floor(Math.max(wantTo - 1, wantFrom) / info.blocks));
+        const frames = [];
+        for (let i = firstFrame; i <= lastFrame; i++) {
+            const at = info.seek[i], next = i + 1 < info.seek.length ? info.seek[i + 1] : info.end;
+            frames.push({ skip: (at - info.seek[0]) & 3, count: i === info.frames - 1 ? info.finalBlocks : info.blocks,
+                data: new Uint8Array(await file.slice(at, next).arrayBuffer()) });
+        }
+        const source = URL.createObjectURL(new Blob([`(${function apeWorker(makeCore) {
+            const core = makeCore();
+            onmessage = ({ data: { info, frames } }) => {
+                try {
+                    const left = [], right = [];
+                    for (const frame of frames) {
+                        const out = core.frame(info, frame.data, frame.skip, frame.count);
+                        left.push(out.left); right.push(out.right);
+                    }
+                    postMessage({ left, right });
+                } catch (error) { postMessage({ error: error.message }); }
+            };
+        }})(${mbtbApeCore})`], { type: 'text/javascript' }));
+        const worker = new Worker(source);
+        try {
+            const decoded = await new Promise((resolve, reject) => {
+                worker.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data));
+                worker.onerror = event => reject(new Error(event.message || 'the Monkey’s Audio decoder did not start'));
+                worker.postMessage({ info: { ...info, seek: [] }, frames }, frames.map(frame => frame.data.buffer));
+            });
+            const skip = wantFrom - firstFrame * info.blocks, count = Math.max(0, wantTo - wantFrom);
+            const channels = [decoded.left, decoded.right].map(parts => {
+                const out = new Float32Array(count);
+                let at = -skip;
+                for (const part of parts) {
+                    for (let i = 0; i < part.length; i++, at++) if (at >= 0 && at < count) out[at] = part[i] / 32768;
+                }
+                return out;
+            });
+            return { rate: info.rate, length: end - from, channels };
+        } finally {
+            worker.terminate();
+            URL.revokeObjectURL(source);
+        }
+    }
     const part = (file, from, to) => file.slice(from, to).arrayBuffer().then(buffer => new Uint8Array(buffer));
     async function wavInfo(file) {
         const head = await part(file, 0, 12);
@@ -25918,6 +26145,7 @@ function engine() {
                 return await ask(await pcm(file, { at: 0, size: file.size, rate: 44100, channels: 2, align: 4, bits: 16 },
                     range?.from || 0, range?.to ?? Infinity));
             }
+            if (/\.ape$/i.test(name)) return await ask(await apeAudio(file, range?.from || 0, range?.to ?? Infinity));
             if (range) {
                 const { from, to } = range;
                 const wav = /\.wav$/i.test(name) && await wavInfo(file);
@@ -25949,7 +26177,7 @@ function engine() {
             URL.revokeObjectURL(source);
         }
     }
-    return { of, flacInfo, wavInfo };
+    return { of, flacInfo, wavInfo, apeInfo };
 })();
 
 // Disc images for "Match by AcoustID": one file holding a whole disc (with a
@@ -26038,8 +26266,8 @@ async function mbtbTags(file) {
 }
 
 const mbtbDiscImage = (() => {
-    const AUDIO = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac)$/i;
-    const WANTED = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac|cue|bin|iso)$/i;
+    const AUDIO = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac|ape)$/i;
+    const WANTED = /\.(m4a|mp4|flac|mp3|ogg|oga|opus|wav|aac|ape|cue|bin|iso)$/i;
     const bytesOf = async (file, from, to) => new Uint8Array(await file.slice(from, to).arrayBuffer());
     const ascii = (bytes, at, n) => String.fromCharCode(...bytes.subarray(at, at + n));
     const textOf = bytes => {
@@ -26108,6 +26336,7 @@ const mbtbDiscImage = (() => {
         if (/\.bin$/i.test(file.name)) return file.size / 176400;
         if (/\.flac$/i.test(file.name)) { const info = await mbtbFingerprint.flacInfo(file); return info ? info.total / info.rate : 0; }
         if (/\.wav$/i.test(file.name)) { const info = await mbtbFingerprint.wavInfo(file); return info ? info.size / info.align / info.rate : 0; }
+        if (/\.ape$/i.test(file.name)) { const info = await mbtbFingerprint.apeInfo(file); return info.length / info.rate; }
         return 0;
     }
 
@@ -26169,7 +26398,7 @@ const mbtbDiscImage = (() => {
         const stem = path => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '').toLowerCase();
         const images = new Map(), used = new Set();
         for (const [path, file] of list.filter(([path]) => /\.cue$/i.test(path))) {
-            const near = list.filter(([other]) => folder(other) === folder(path) && /\.(flac|wav|bin|m4a|mp3|ogg|oga|opus)$/i.test(other));
+            const near = list.filter(([other]) => folder(other) === folder(path) && /\.(flac|wav|bin|m4a|mp3|ogg|oga|opus|ape)$/i.test(other));
             for (const source of cueSheet(textOf(await bytesOf(file)))) {
                 // Sheets often name the .wav the image was before compression.
                 const wanted = source.name.replace(/\\/g, '/').split('/').pop();
