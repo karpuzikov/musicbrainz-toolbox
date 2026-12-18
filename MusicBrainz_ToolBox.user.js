@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.263
+// @version      1.0.264
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28554,6 +28554,151 @@ const mbtbTicks = (() => {
         if (missing.length) offer(key, missing);
         else forget(key);
     })().catch(error => console.warn('[MusicBrainz ToolBox] AcoustID submission not offered', error));
+})();
+
+// ---------------------------------------------------------------------------
+// Submit AcoustIDs from files: on any release page. Pick the folder with the
+// release's audio files; the ones whose recording does not have that
+// fingerprint yet are sent to acoustid.org.
+(() => {
+    const gid = MBTB_ON_MB && /^\/release\/([0-9a-f-]{36})\/?$/i.exec(location.pathname)?.[1];
+    if (!gid || !mbtbLoggedIn()) return;
+    const tool = mbtbUi.tool({ label: 'Submit AcoustIDs', order: 3,
+        title: 'Send the fingerprints of this release’s audio files to acoustid.org, for the recordings that lack them' });
+    const field = mbtbEl('input', { type: 'text', style: 'display:none;width:90%' });
+    tool.item.append(field);
+    let running = false;
+    const ask = (name, placeholder, title) => new Promise(resolve => {
+        field.style.display = 'block';
+        field.value = '';
+        field.placeholder = placeholder;
+        field.title = title;
+        field.focus();
+        const done = event => {
+            if (event.key !== 'Enter' || !field.value.trim()) return;
+            event.preventDefault();
+            field.removeEventListener('keydown', done);
+            field.style.display = 'none';
+            GM_setValue(name, field.value.trim());
+            resolve(field.value.trim());
+        };
+        field.addEventListener('keydown', done);
+    });
+    async function pick() {
+        const found = [];
+        const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        if (page.showDirectoryPicker) {
+            let folder;
+            try { folder = await page.showDirectoryPicker(); } catch (error) { if (error.name === 'AbortError') return null; throw error; }
+            const walk = async (directory, path) => {
+                for await (const entry of directory.values()) {
+                    if (entry.kind === 'directory') await walk(entry, `${path}${entry.name}/`);
+                    else if (mbtbDiscImage.wanted(entry.name)) found.push([path + entry.name, await entry.getFile()]);
+                }
+            };
+            await walk(folder, '');
+            return found;
+        }
+        const files = await new Promise(resolve => {
+            const input = mbtbEl('input', { type: 'file', webkitdirectory: true });
+            input.addEventListener('change', () => resolve([...input.files]));
+            input.addEventListener('cancel', () => resolve(null));
+            input.click();
+        });
+        if (!files) return null;
+        for (const file of files) if (mbtbDiscImage.wanted(file.name)) found.push([file.webkitRelativePath || file.name, file]);
+        return found;
+    }
+    // Which file belongs to which track: in order when the counts and lengths agree, else by closest length.
+    function assign(tracks, prints) {
+        const lengths = tracks.map(track => (track.length || 0) / 1000);
+        if (prints.length === tracks.length && lengths.every((length, i) => !length || Math.abs(length - prints[i].duration) <= 10)) return prints;
+        const pairs = [];
+        lengths.forEach((length, row) => prints.forEach((print, file) => {
+            const off = Math.abs(length - print.duration);
+            if (length && off <= 5) pairs.push({ row, file, off });
+        }));
+        const result = [], used = new Set();
+        for (const { row, file, off } of pairs.sort((a, b) => a.off - b.off)) {
+            if (result[row] || used.has(file)) continue;
+            result[row] = prints[file];
+            used.add(file);
+        }
+        return result;
+    }
+    async function send(fields) {
+        for (;;) {
+            let answer = null;
+            try {
+                const response = await fetch('https://api.acoustid.org/v2/submit',
+                    { method: 'POST', body: new URLSearchParams(fields), signal: AbortSignal.timeout(30000) });
+                if (response.status < 500 && response.status !== 429) answer = await response.json();
+            } catch { /* no answer yet: retried */ }
+            if (answer?.status === 'ok') return;
+            if (answer?.error && answer.error.code !== 14) {
+                throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badUser: answer.error.code === 6, badKey: answer.error.code === 4 });
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+    async function run() {
+        const say = (text, kind) => tool.setStatus(text, kind);
+        // The folder first: the browser only opens its picker right after the click.
+        say('Choose the folder…');
+        const files = await pick();
+        if (!files) { say(''); return; }
+        say('Opening…');
+        const release = await mbtbWs(`release/${gid}?inc=recordings+media`);
+        const tracks = (release.media || []).flatMap(medium =>
+            [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])].filter(Boolean));
+        const items = await mbtbDiscImage.expand(files, tracks.map(track => (track.length || 0) / 1000));
+        if (!items.length) throw new Error('No audio files in that folder.');
+        const prints = [];
+        for (const [i, item] of items.entries()) {
+            say(`Reading files ${i + 1}/${items.length}`);
+            try { prints.push(await mbtbFingerprint.of(item.file, item.part)); } catch (error) { console.warn('[MusicBrainz ToolBox] unreadable audio file', item.name, error); }
+        }
+        const paired = assign(tracks, prints);
+        let key = GM_getValue('acoustid-api-key', '');
+        if (!key) { say('Needs your AcoustID keys (below).'); key = await ask('acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.'); }
+        let user = GM_getValue('acoustid-user-key', '');
+        if (!user) { say('Needs your AcoustID user key (below).'); user = await ask('acoustid-user-key', 'AcoustID user key', 'Asked once: your own API key from acoustid.org/api-key. Enter saves it.'); }
+        const missing = [];
+        let matched = 0;
+        for (const [i, print] of paired.entries()) {
+            const recording = tracks[i]?.recording?.id;
+            if (!print || !recording) continue;
+            matched++;
+            say(`Checking ${matched}/${paired.filter(Boolean).length}`);
+            const results = await mbtbAcoustidLookup(key, print);
+            if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
+            missing.push({ ...print, recording });
+        }
+        if (!matched) throw new Error('No file fits a track (lengths differ).');
+        if (!missing.length) { say(`All ${matched} fingerprints are already on AcoustID.`, 'ok'); return; }
+        say(`Submitting ${missing.length}…`);
+        const fields = { client: key, user, format: 'json' };
+        missing.forEach((item, i) => {
+            fields[`duration.${i}`] = item.duration;
+            fields[`fingerprint.${i}`] = item.fingerprint;
+            fields[`mbid.${i}`] = item.recording;
+        });
+        try {
+            await send(fields);
+        } catch (error) {
+            if (error.badUser) GM_setValue('acoustid-user-key', '');
+            if (error.badKey) GM_setValue('acoustid-api-key', '');
+            throw error;
+        }
+        say(`${missing.length} of ${matched} submitted.`, 'ok');
+    }
+    tool.link.addEventListener('click', async event => {
+        event.preventDefault();
+        if (running) return;
+        running = true;
+        try { await run(); } catch (error) { tool.setStatus(error.message, 'bad'); }
+        running = false;
+    });
 })();
 
 // ---------------------------------------------------------------------------
