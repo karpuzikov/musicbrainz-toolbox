@@ -583,3 +583,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.259 (Under construction ⚠️): "Add medium" window has two new tabs, From files and From ISRCs (they fill the new medium; the window's Add medium button adds it). Row buttons kept. Tested in a mock of the window with jQuery UI tabs (tabs appear, Add medium enabled only after filling, ISRC path runs); real editor, real files and AcoustID NOT RUN (login needed).
 
 - 1.0.260 (Under construction ⚠️): the "keep" exceptions for mixed letters are one line under each medium's tracklist ("Mixed letters: keep ...", undo keep), not in the track rows. Tested in a mock editor (line appears, keep/undo work, nothing in rows); NOT RUN in the real editor.
+
+- 1.0.261 (Under construction ⚠️): "From files" (Add medium tab and Fill from files button) keeps the files' fingerprints, so the saved release page offers "Submit AcoustIDs" for added and edited releases. Syntax and scope checked only; NOT RUN with real files, the editor or acoustid.org.
