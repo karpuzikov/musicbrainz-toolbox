@@ -593,3 +593,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.264 (Under construction ⚠️): sidebar "Submit AcoustIDs" on every release page (when logged in): pick the folder with the files, it reads them (incl. APE+CUE), asks AcoustID which recordings already have each fingerprint and submits the rest. Tested on a mock page with the real 342 MB APE image and stubbed MusicBrainz/AcoustID answers (12 files paired to 12 tracks, 12 submitted). NOT RUN: real MusicBrainz page, real AcoustID lookup/submit, Tampermonkey, folder picker on a real click.
 
 - 1.0.265 (Under construction ⚠️): Submit AcoustIDs opens the AcoustID page where the missing key is made (new application / your API key) in a new tab. NOT RUN in Tampermonkey (syntax and scope checks only).
+
+- 1.0.266/1.0.267 (Under construction ⚠️): Submit AcoustIDs asks for missing AcoustID keys first, then the folder; its sidebar link now sits right after Submit ISRCs (before Mark as video). NOT RUN in Tampermonkey (folder picker after Enter in the key field, and the link order on a real page, untested).
