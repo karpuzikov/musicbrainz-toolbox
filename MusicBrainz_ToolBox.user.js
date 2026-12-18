@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.260
+// @version      1.0.261
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9190,6 +9190,20 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }
         }
 
+        // The fingerprints of the files behind each filled medium. They go to acoustid.org
+        // from the release page once it is saved (see "Submit AcoustIDs"), whether the
+        // release was added or edited.
+        const mediumPrints = new Map();
+        function flushPrints() {
+            const release = PAGE_WINDOW.MB?.releaseEditor?.rootField?.release?.();
+            const mediums = release?.mediums?.() || [];
+            if (!mediums.some(medium => mediumPrints.has(medium))) return;
+            keepPrints(mediums.flatMap(medium => {
+                const prints = mediumPrints.get(medium) || [];
+                const count = medium.tracks().length;
+                return Array.from({ length: count }, (_, i) => prints[i] || null);
+            }));
+        }
         // Fingerprints the audio files, finds their recordings, and fills the medium's tracks.
         async function matchAudio(medium, files, key, say) {
             say('Opening…');
@@ -9232,10 +9246,12 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     say(`Loading artists ${i + 1}/${prints.length}`);
                     try { recording = { ...recording, ...await mbtbWs(`recording/${recording.id}?inc=artist-credits`) }; } catch { /* keep tags as the fallback */ }
                 }
-                entries.push({ recording, tags, seconds: print.duration });
+                entries.push({ recording, tags, seconds: print.duration, print: { duration: print.duration, fingerprint: print.fingerprint } });
             }
             const linked = await fillTracks(medium, entries,
                 'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.');
+            mediumPrints.set(medium, entries.map(entry => entry.print));
+            flushPrints();
             // One image file with a CUE sheet is a rip of a CD.
             if (items.some(item => item.part) && !medium.formatID()) medium.formatID(1);
             say(`Done: ${linked.linked} found, ${linked.tagged} from tags, ${entries.length - linked.linked - linked.tagged} blank` + (read.length < items.length ? `, ${items.length - read.length} unreadable files` : ''));
@@ -9394,6 +9410,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const noteRoot = document.getElementById('edit-note');
         if (noteRoot) new MutationObserver(appendNoteIfPossible).observe(noteRoot, {childList: true, subtree: true});
         document.getElementById('enter-edit')?.addEventListener('click', appendNoteIfPossible, true);
+        document.addEventListener('click', event => { if (event.target.closest?.('#enter-edit')) flushPrints(); }, true);
         if (!addControls()) {
             const observer = new MutationObserver(() => {
                 if (addControls()) {
