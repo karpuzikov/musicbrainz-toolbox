@@ -585,3 +585,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.260 (Under construction ⚠️): the "keep" exceptions for mixed letters are one line under each medium's tracklist ("Mixed letters: keep ...", undo keep), not in the track rows. Tested in a mock editor (line appears, keep/undo work, nothing in rows); NOT RUN in the real editor.
 
 - 1.0.261 (Under construction ⚠️): "From files" (Add medium tab and Fill from files button) keeps the files' fingerprints, so the saved release page offers "Submit AcoustIDs" for added and edited releases. Syntax and scope checked only; NOT RUN with real files, the editor or acoustid.org.
+
+- 1.0.262 (Under construction ⚠️): "No audio in that folder" now names unreadable formats (APE, WV, TTA...). APE decoding itself is NOT supported. Syntax/scope checked only.
