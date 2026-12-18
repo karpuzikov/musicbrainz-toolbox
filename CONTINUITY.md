@@ -587,3 +587,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.261 (Under construction ⚠️): "From files" (Add medium tab and Fill from files button) keeps the files' fingerprints, so the saved release page offers "Submit AcoustIDs" for added and edited releases. Syntax and scope checked only; NOT RUN with real files, the editor or acoustid.org.
 
 - 1.0.262 (Under construction ⚠️): "No audio in that folder" now names unreadable formats (APE, WV, TTA...). APE decoding itself is NOT supported. Syntax/scope checked only.
+
+- 1.0.263 (Under construction ⚠️): Monkey's Audio (.ape) files and APE+CUE images are read (own decoder, run in a worker, only the needed frames). Checked bit for bit against ffmpeg on a "Normal" 16-bit stereo file, and the fingerprint of a 130 s stretch equals the one from a WAV of the same audio; 14 CUE parts of a real 474 MB image fingerprinted in 30 s. Levels Fast/High/Extra high/Insane, mono, 24-bit, files before 3.98 NOT tested (the last three are refused with a message). WavPack, TTA and other formats still unreadable. Whole add-medium flow with AcoustID NOT RUN.
