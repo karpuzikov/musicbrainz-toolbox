@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.265
+// @version      1.0.267
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28563,7 +28563,7 @@ const mbtbTicks = (() => {
 (() => {
     const gid = MBTB_ON_MB && /^\/release\/([0-9a-f-]{36})\/?$/i.exec(location.pathname)?.[1];
     if (!gid || !mbtbLoggedIn()) return;
-    const tool = mbtbUi.tool({ label: 'Submit AcoustIDs', order: 3,
+    const tool = mbtbUi.tool({ label: 'Submit AcoustIDs', order: 2.5,
         title: 'Send the fingerprints of this release’s audio files to acoustid.org, for the recordings that lack them' });
     const field = mbtbEl('input', { type: 'text', style: 'display:none;width:90%' });
     tool.item.append(field);
@@ -28644,7 +28644,11 @@ const mbtbTicks = (() => {
     }
     async function run() {
         const say = (text, kind) => tool.setStatus(text, kind);
-        // The folder first: the browser only opens its picker right after the click.
+        let key = GM_getValue('acoustid-api-key', '');
+        if (!key) { say('Paste the application key from the page that opened, then Enter.'); key = await ask('acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.', 'https://acoustid.org/new-application'); }
+        let user = GM_getValue('acoustid-user-key', '');
+        if (!user) { say('Paste your user key from the page that opened, then Enter.'); user = await ask('acoustid-user-key', 'AcoustID user key', 'Asked once: your own API key from acoustid.org/api-key. Enter saves it.', 'https://acoustid.org/api-key'); }
+        // Pressing Enter in the key field counts as the click that lets the browser open its folder picker.
         say('Choose the folder…');
         const files = await pick();
         if (!files) { say(''); return; }
@@ -28660,10 +28664,6 @@ const mbtbTicks = (() => {
             try { prints.push(await mbtbFingerprint.of(item.file, item.part)); } catch (error) { console.warn('[MusicBrainz ToolBox] unreadable audio file', item.name, error); }
         }
         const paired = assign(tracks, prints);
-        let key = GM_getValue('acoustid-api-key', '');
-        if (!key) { say('Paste the application key from the page that opened, then Enter.'); key = await ask('acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.', 'https://acoustid.org/new-application'); }
-        let user = GM_getValue('acoustid-user-key', '');
-        if (!user) { say('Paste your user key from the page that opened, then Enter.'); user = await ask('acoustid-user-key', 'AcoustID user key', 'Asked once: your own API key from acoustid.org/api-key. Enter saves it.', 'https://acoustid.org/api-key'); }
         const missing = [];
         let matched = 0;
         for (const [i, print] of paired.entries()) {
