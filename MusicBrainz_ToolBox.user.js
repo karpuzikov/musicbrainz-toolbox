@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.261
+// @version      1.0.262
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -8771,10 +8771,17 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         // ---- Match by AcoustID: fingerprint the audio files in a folder, ask
         // acoustid.org which recordings have them, link those.
         const ACOUSTID_KEY = 'acoustid-api-key';
+        // Audio the page cannot decode (seen in the last folder), so "no audio" can say why.
+        const UNREADABLE = /\.(ape|wv|tta|tak|dsf|dff|wma|mpc|ac3|dts|alac)$/i;
+        let skippedAudio = [];
+        const noAudio = () => skippedAudio.length
+            ? `Cannot read ${[...new Set(skippedAudio.map(name => name.split('.').pop().toUpperCase()))].join('/')} files (${skippedAudio[0].split('/').pop()}). Use FLAC, WAV, MP3, M4A or OGG.`
+            : 'No audio in that folder.';
 
         // Audio files of a folder chosen on this computer, in path order. null = cancelled.
         async function pickAudioFiles() {
             const found = [];
+            skippedAudio = [];
             if (PAGE_WINDOW.showDirectoryPicker) {
                 let folder;
                 try {
@@ -8787,6 +8794,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     for await (const entry of directory.values()) {
                         if (entry.kind === 'directory') await walk(entry, `${path}${entry.name}/`);
                         else if (mbtbDiscImage.wanted(entry.name)) found.push([path + entry.name, await entry.getFile()]);
+                        else if (UNREADABLE.test(entry.name)) skippedAudio.push(path + entry.name);
                     }
                 };
                 await walk(folder, '');
@@ -8798,7 +8806,10 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     input.click();
                 });
                 if (!files) return null;
-                for (const file of files) if (mbtbDiscImage.wanted(file.name)) found.push([file.webkitRelativePath || file.name, file]);
+                for (const file of files) {
+                    if (mbtbDiscImage.wanted(file.name)) found.push([file.webkitRelativePath || file.name, file]);
+                    else if (UNREADABLE.test(file.name)) skippedAudio.push(file.webkitRelativePath || file.name);
+                }
             }
             return found;
         }
@@ -8905,7 +8916,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 return;
             }
             if (!files.length) {
-                status.textContent = 'No audio files in that folder.';
+                status.textContent = noAudio();
                 return;
             }
             const buttons = ['start', 'isrc', 'acoustid', 'highlighted', 'remove-links']
@@ -8920,7 +8931,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             try {
                 status.textContent = 'Opening…';
                 files = await mbtbDiscImage.expand(files, rows.map(row => (readTrack(row).length || 0) / 1000));
-                if (!files.length) throw new Error('No audio in that folder.');
+                if (!files.length) throw new Error(noAudio());
                 const read = [];
                 let next = 0, done = 0;
                 status.textContent = `Reading files 0/${files.length}`;
@@ -9208,7 +9219,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         async function matchAudio(medium, files, key, say) {
             say('Opening…');
             const items = await mbtbDiscImage.expand(files, []);
-            if (!items.length) throw new Error('No audio in that folder.');
+            if (!items.length) throw new Error(noAudio());
             const read = [];
             let next = 0, done = 0;
             const workers = items.some(item => item.part) ? 2 : Math.min(items.length, navigator.hardwareConcurrency || 4, 6);
