@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.258
+// @version      1.0.259
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9124,6 +9124,22 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return { linked, tagged };
         }
 
+        async function matchIsrcs(medium, codes, say) {
+            const entries = [];
+            for (const [i, code] of codes.entries()) {
+                say(`Looking up ${i + 1}/${codes.length}`);
+                let recording = null;
+                try {
+                    const answer = await mbtbWs(`isrc/${code}?inc=artist-credits`);
+                    recording = (answer.recordings || []).filter(r => !r.video)[0] || null;
+                } catch { /* no recording has it */ }
+                entries.push({ recording, tags: null, seconds: 0 });
+            }
+            const result = await fillTracks(medium, entries,
+                'Filled the tracklist from existing recordings found by ISRC, using Recording Matcher.');
+            say(`Done: ${result.linked} of ${codes.length} found`);
+        }
+
         // Match by ISRC on the Tracklist tab: a pasted list of ISRCs, one per track in order.
         async function fillFromIsrcs(fieldset, holder, button) {
             const status = holder.querySelector('.mbtb-ff-status');
@@ -9163,20 +9179,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = true;
             button.disabled = true;
             try {
-                const entries = [];
-                for (const [i, code] of codes.entries()) {
-                    say(`Looking up ${i + 1}/${codes.length}`);
-                    let recording = null;
-                    try {
-                        const answer = await mbtbWs(`isrc/${code}?inc=artist-credits`);
-                        recording = (answer.recordings || []).filter(r => !r.video)[0] || null;
-                    } catch { /* no recording has it */ }
-                    entries.push({ recording, tags: null, seconds: 0 });
-                }
                 box.remove();
-                const result = await fillTracks(medium, entries,
-                    'Filled the tracklist from existing recordings found by ISRC, using Recording Matcher.');
-                say(`Done: ${result.linked} of ${codes.length} found`);
+                await matchIsrcs(medium, codes, say);
             } catch (error) {
                 say(error.message);
             } finally {
@@ -9184,6 +9188,57 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 running = false;
                 button.disabled = false;
             }
+        }
+
+        // Fingerprints the audio files, finds their recordings, and fills the medium's tracks.
+        async function matchAudio(medium, files, key, say) {
+            say('Opening…');
+            const items = await mbtbDiscImage.expand(files, []);
+            if (!items.length) throw new Error('No audio in that folder.');
+            const read = [];
+            let next = 0, done = 0;
+            const workers = items.some(item => item.part) ? 2 : Math.min(items.length, navigator.hardwareConcurrency || 4, 6);
+            await Promise.all(Array.from({ length: workers }, async () => {
+                while (next < items.length) {
+                    const i = next++;
+                    try {
+                        read[i] = { ...await mbtbFingerprint.of(items[i].file, items[i].part), name: items[i].name };
+                    } catch (error) {
+                        console.warn('[MusicBrainz ToolBox] unreadable audio file', items[i].name, error);
+                    }
+                    say(`Reading files ${++done}/${items.length}`);
+                }
+            }));
+            const prints = read.filter(Boolean);
+            if (!prints.length) throw new Error('No readable audio files.');
+            const found = [];
+            for (const [i, print] of prints.entries()) {
+                say(`Looking up ${i + 1}/${prints.length}`);
+                let result;
+                try {
+                    result = await acoustidRecording(key, { title: '', length: 0 }, print);
+                } catch (error) {
+                    if (error.badKey) { GM_setValue(ACOUSTID_KEY, ''); throw error; }
+                    result = {};
+                }
+                found.push(result.candidate || result.choices?.[0] || null);
+            }
+            const entries = [];
+            for (const [i, print] of prints.entries()) {
+                const item = items[read.indexOf(print)];
+                const tags = item?.tags?.title || item?.tags?.artist ? item.tags : (item && !item.part ? await mbtbTags(item.file) : null);
+                let recording = found[i];
+                if (recording && !(recording['artist-credit'] || []).length) {
+                    say(`Loading artists ${i + 1}/${prints.length}`);
+                    try { recording = { ...recording, ...await mbtbWs(`recording/${recording.id}?inc=artist-credits`) }; } catch { /* keep tags as the fallback */ }
+                }
+                entries.push({ recording, tags, seconds: print.duration });
+            }
+            const linked = await fillTracks(medium, entries,
+                'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.');
+            // One image file with a CUE sheet is a rip of a CD.
+            if (items.some(item => item.part) && !medium.formatID()) medium.formatID(1);
+            say(`Done: ${linked.linked} found, ${linked.tagged} from tags, ${entries.length - linked.linked - linked.tagged} blank` + (read.length < items.length ? `, ${items.length - read.length} unreadable files` : ''));
         }
 
         async function fillFromFiles(fieldset, holder, button) {
@@ -9223,53 +9278,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = true;
             button.disabled = true;
             try {
-                say('Opening…');
-                const items = await mbtbDiscImage.expand(files, []);
-                if (!items.length) throw new Error('No audio in that folder.');
-                const read = [];
-                let next = 0, done = 0;
-                const workers = items.some(item => item.part) ? 2 : Math.min(items.length, navigator.hardwareConcurrency || 4, 6);
-                await Promise.all(Array.from({ length: workers }, async () => {
-                    while (next < items.length) {
-                        const i = next++;
-                        try {
-                            read[i] = { ...await mbtbFingerprint.of(items[i].file, items[i].part), name: items[i].name };
-                        } catch (error) {
-                            console.warn('[MusicBrainz ToolBox] unreadable audio file', items[i].name, error);
-                        }
-                        say(`Reading files ${++done}/${items.length}`);
-                    }
-                }));
-                const prints = read.filter(Boolean);
-                if (!prints.length) throw new Error('No readable audio files.');
-                const found = [];
-                for (const [i, print] of prints.entries()) {
-                    say(`Looking up ${i + 1}/${prints.length}`);
-                    let result;
-                    try {
-                        result = await acoustidRecording(key, { title: '', length: 0 }, print);
-                    } catch (error) {
-                        if (error.badKey) { GM_setValue(ACOUSTID_KEY, ''); throw error; }
-                        result = {};
-                    }
-                    found.push(result.candidate || result.choices?.[0] || null);
-                }
-                const entries = [];
-                for (const [i, print] of prints.entries()) {
-                    const item = items[read.indexOf(print)];
-                    const tags = item?.tags?.title || item?.tags?.artist ? item.tags : (item && !item.part ? await mbtbTags(item.file) : null);
-                    let recording = found[i];
-                    if (recording && !(recording['artist-credit'] || []).length) {
-                        say(`Loading artists ${i + 1}/${prints.length}`);
-                        try { recording = { ...recording, ...await mbtbWs(`recording/${recording.id}?inc=artist-credits`) }; } catch { /* keep tags as the fallback */ }
-                    }
-                    entries.push({ recording, tags, seconds: print.duration });
-                }
-                const linked = await fillTracks(medium, entries,
-                    'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.');
-                // One image file with a CUE sheet is a rip of a CD.
-                if (items.some(item => item.part) && !medium.formatID()) medium.formatID(1);
-                say(`Done: ${linked.linked} found, ${linked.tagged} from tags, ${entries.length - linked.linked - linked.tagged} blank` + (read.length < items.length ? `, ${items.length - read.length} unreadable files` : ''));
+                await matchAudio(medium, files, key, say);
             } catch (error) {
                 say(error.message);
             } finally {
@@ -9278,6 +9287,86 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 button.disabled = false;
             }
         }
+
+        // ---- The same two ways inside the "Add medium" window: extra tabs next to
+        // Manual entry / Existing medium / CD stub import. They fill the new medium;
+        // the window's own "Add medium" button then adds it.
+        function addMediumTabs() {
+            const dialog = document.getElementById('add-medium-dialog');
+            const $ = PAGE_WINDOW.jQuery;
+            const parser = PAGE_WINDOW.MB?.releaseEditor?.trackParserDialog;
+            if (!dialog || !$ || !parser || dialog.querySelector('#add-medium-files')) return;
+            const list = dialog.querySelector(':scope > ul');
+            if (!list) return;
+            const panel = (id, title, ...content) => {
+                list.append(mbtbEl('li', {}, mbtbEl('a', { href: `#${id}` }, title)));
+                const box = mbtbEl('div', { id }, ...content);
+                dialog.insertBefore(box, dialog.querySelector(':scope > .buttons'));
+                return box;
+            };
+            const statusLine = () => mbtbEl('p', { role: 'status', className: 'mbtb-ff-status' });
+            const filesStatus = statusLine();
+            const keyBox = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: 'AcoustID API key', style: 'display:none',
+                title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' });
+            const choose = mbtbEl('button', { type: 'button' }, 'Choose files');
+            panel('add-medium-files', 'From files',
+                mbtbEl('p', {}, 'Pick a folder of audio files (or an image with a CUE sheet): AcoustID finds their recordings, which become the tracks, linked.'),
+                mbtbEl('p', {}, choose, ' ', keyBox), filesStatus);
+            const codesBox = mbtbEl('textarea', { rows: 8, style: 'width:100%', placeholder: 'One ISRC per line, in track order' });
+            const lookup = mbtbEl('button', { type: 'button' }, 'Find recordings');
+            const isrcStatus = statusLine();
+            panel('add-medium-isrcs', 'From ISRCs',
+                mbtbEl('p', {}, 'Paste the ISRCs in track order: the recordings that have them become the tracks, linked.'),
+                codesBox, mbtbEl('p', {}, lookup), isrcStatus);
+
+            let filled = false;
+            const target = () => parser.medium;
+            const model = { result: () => (filled ? target() : null), addMedium: () => target() };
+            const say = line => text => { line.textContent = text; };
+            const guard = async (button, line, work) => {
+                if (running) return;
+                running = true;
+                PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = true;
+                button.disabled = true;
+                try { await work(); filled = true; refresh(); }
+                catch (error) { line.textContent = error.message; }
+                finally { PAGE_WINDOW.__MB_RECORDING_MATCHER_ACTIVE__ = false; running = false; button.disabled = false; }
+            };
+            // The window enables "Add medium" from the current tab's result.
+            const refresh = () => {
+                const dlg = PAGE_WINDOW.MB.releaseEditor.addMediumDialog;
+                dlg.currentTab(parser);
+                dlg.currentTab(model);
+            };
+            choose.addEventListener('click', async () => {
+                const key = GM_getValue(ACOUSTID_KEY, '');
+                if (!key) { keyBox.style.display = ''; keyBox.focus(); filesStatus.textContent = 'Paste your AcoustID key, then Enter.'; return; }
+                let files;
+                try { files = await pickAudioFiles(); } catch (error) { filesStatus.textContent = `Folder not opened: ${error.message}`; return; }
+                if (!files) return;
+                await guard(choose, filesStatus, () => matchAudio(target(), files, key, say(filesStatus)));
+            });
+            keyBox.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && keyBox.value.trim()) {
+                    event.preventDefault();
+                    GM_setValue(ACOUSTID_KEY, keyBox.value.trim());
+                    keyBox.style.display = 'none';
+                    filesStatus.textContent = 'Key saved. Press Choose files.';
+                }
+            });
+            lookup.addEventListener('click', async () => {
+                const codes = codesBox.value.toUpperCase().replace(/-/g, '').match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || [];
+                if (!codes.length) { isrcStatus.textContent = 'No ISRCs found in the text.'; return; }
+                await guard(lookup, isrcStatus, () => matchIsrcs(target(), codes, say(isrcStatus)));
+            });
+            $(dialog).tabs('refresh');
+            // Like the editor's own tabs: the window asks the tab's model for its result.
+            $('#add-medium-files, #add-medium-isrcs').data('model', model);
+            // Opening the window starts a new blank medium again.
+            $(dialog).on('dialogopen', () => { filled = false; });
+        }
+        new MutationObserver(addMediumTabs).observe(document.body, { childList: true, subtree: true });
+        addMediumTabs();
 
         function addFromFilesButtons() {
             for (const fieldset of document.querySelectorAll('fieldset.advanced-medium')) {
