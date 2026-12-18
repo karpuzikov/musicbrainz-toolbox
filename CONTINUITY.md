@@ -581,3 +581,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.258 (Under construction ⚠️): release actions use only what the Beatport release page saves (no fetch of Beatport from MusicBrainz). Whole script run on beatport.com (14 tracks saved) and on the MusicBrainz release page with that data (17 links, 13 ISRCs, no errors); GM storage stubbed, NOT RUN under Tampermonkey.
 
 - 1.0.259 (Under construction ⚠️): "Add medium" window has two new tabs, From files and From ISRCs (they fill the new medium; the window's Add medium button adds it). Row buttons kept. Tested in a mock of the window with jQuery UI tabs (tabs appear, Add medium enabled only after filling, ISRC path runs); real editor, real files and AcoustID NOT RUN (login needed).
+
+- 1.0.260 (Under construction ⚠️): the "keep" exceptions for mixed letters are one line under each medium's tracklist ("Mixed letters: keep ...", undo keep), not in the track rows. Tested in a mock editor (line appears, keep/undo work, nothing in rows); NOT RUN in the real editor.
