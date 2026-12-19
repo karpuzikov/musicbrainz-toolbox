@@ -595,3 +595,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.265 (Under construction ⚠️): Submit AcoustIDs opens the AcoustID page where the missing key is made (new application / your API key) in a new tab. NOT RUN in Tampermonkey (syntax and scope checks only).
 
 - 1.0.266/1.0.267 (Under construction ⚠️): Submit AcoustIDs asks for missing AcoustID keys first, then the folder; its sidebar link now sits right after Submit ISRCs (before Mark as video). NOT RUN in Tampermonkey (folder picker after Enter in the key field, and the link order on a real page, untested).
+
+- 1.0.268 (Under construction ⚠️): kept mixed-letter words are also saved in the site's own storage (localStorage), not only Tampermonkey's, so they survive a script reinstall. Cause of the lost "Revoльvers" keep NOT confirmed. Mock test: keep, reload, stays kept. NOT RUN: real MusicBrainz.
