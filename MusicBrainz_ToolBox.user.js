@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.267
+// @version      1.0.268
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26467,12 +26467,16 @@ const mbtbMixed = (() => {
     // Words saved as an intended mix ("МакSим") count as clean everywhere.
     const KEEP = 'mbtb-mixed-keep';
     const keyOf = word => word.normalize('NFC').toLowerCase();
-    const saved = () => new Set(typeof GM_getValue === 'function' ? GM_getValue(KEEP, []) : []);
+    // Kept twice: in the script's storage and in the site's, so a reinstalled
+    // script (its own storage starts empty) still knows them.
+    const siteSaved = () => { try { return JSON.parse(localStorage.getItem(KEEP) || '[]'); } catch { return []; } };
+    const saved = () => new Set([...(typeof GM_getValue === 'function' ? GM_getValue(KEEP, []) : []), ...siteSaved()]);
     let kept = saved();
     function keep(word, on) {
         kept = saved(); // another tab may have added some
         kept[on ? 'add' : 'delete'](keyOf(word));
         GM_setValue(KEEP, [...kept]);
+        try { localStorage.setItem(KEEP, JSON.stringify([...kept])); } catch { /* storage blocked */ }
     }
     const mixed = word => [...word].some(isCyrillic) && [...word].some(isLatin) && !kept.has(keyOf(word));
     // The word in one script; unchanged when a letter has no look-alike.
