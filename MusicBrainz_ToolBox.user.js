@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.268
+// @version      1.0.269
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9099,9 +9099,25 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         async function fillTracks(medium, entries, note) {
             const dialog = PAGE_WINDOW.MB.releaseEditor.trackParserDialog;
             const text = entries.map((entry, i) => `${i + 1}. ${(entry.recording?.title || entry.tags?.title || '?').replace(/ - /g, ' – ')} (${mbtbClock(entry.recording?.length || entry.seconds * 1000)})`).join('\n');
-            dialog.setMedium(medium);
-            dialog.toBeParsed(text);
-            dialog.parse();
+            // The editor's parser keeps the user's own options (number first or not,
+            // artists after a dash, vinyl numbers...). The text above is "number. title
+            // (time)", so those options are set for this one parse, then put back.
+            const options = PAGE_WINDOW.MB.releaseEditor.trackParser?.options || {};
+            const wanted = { hasTrackNumbers: true, hasVinylNumbers: false, hasTrackArtists: false, useCustomDelimiter: false,
+                useTrackNumbers: true, useTrackNames: true, useTrackArtists: false, useTrackLengths: true };
+            const before = {};
+            for (const [name, value] of Object.entries(wanted)) {
+                if (typeof options[name] !== 'function') continue;
+                before[name] = options[name]();
+                options[name](value);
+            }
+            try {
+                dialog.setMedium(medium);
+                dialog.toBeParsed(text);
+                dialog.parse();
+            } finally {
+                for (const [name, value] of Object.entries(before)) options[name](value);
+            }
             if (dialog.error()) throw new Error('The editor could not read the new tracklist.');
             // Artists set before the editor has drawn the new rows are lost, so let it draw first.
             await new Promise(resolve => setTimeout(resolve, 600));
