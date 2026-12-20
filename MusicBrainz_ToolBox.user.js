@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.273
+// @version      1.0.274
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24099,38 +24099,41 @@ function mbtbArtRank(ticked) {
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
     if (!/^\/release\/[0-9a-f-]{36}\/add-cover-art\/?$/i.test(location.pathname)) return;
-    const KEY = 'mbtb-cover-types-off';
-    // MusicBrainz's cover art type ids.
-    const TYPES = [['1', 'Front'], ['2', 'Back'], ['3', 'Booklet'], ['4', 'Medium'], ['5', 'Obi'], ['6', 'Spine'],
-        ['7', 'Track'], ['8', 'Other'], ['9', 'Tray'], ['10', 'Sticker'], ['11', 'Poster'], ['12', 'Liner'],
-        ['13', 'Watermark'], ['14', 'Raw/Unedited'], ['15', 'Matrix/Runout'], ['16', 'Top'], ['17', 'Bottom'], ['18', 'Panel']];
-    let off = new Set(GM_getValue(KEY, []).map(String));
+    const KEY = 'mbtb-cover-types-off-names';
+    // Kept by the name the page shows (ids can differ), the page's own list when it is drawn.
+    const NAMES = ['Front', 'Back', 'Booklet', 'Medium', 'Obi', 'Spine', 'Track', 'Other', 'Tray', 'Sticker', 'Poster',
+        'Liner', 'Watermark', 'Raw/Unedited', 'Matrix/Runout', 'Top', 'Bottom', 'Panel'];
+    let off = new Set(GM_getValue(KEY, []));
     const style = document.createElement('style');
     style.textContent = `li.mbtb-type-off { display: none !important; }
         .mbtb-types-panel { position: absolute; z-index: 100; padding: 6px 10px; border: 1px solid #888; font-size: 12px;
             box-shadow: 0 2px 6px rgba(0,0,0,.4); columns: 3; column-gap: 1.2em; }
         .mbtb-types-panel label { display: block; white-space: nowrap; margin: 1px 0; }`;
     document.head.append(style);
+    const nameOf = box => (box.closest('label')?.textContent || box.parentElement?.textContent || '').trim();
+    const boxes = () => [...document.querySelectorAll('ul.cover-art-type-checkboxes input[type="checkbox"]')];
 
     function apply() {
-        for (const box of document.querySelectorAll('ul.cover-art-type-checkboxes input[type="checkbox"]')) {
-            const hidden = off.has(box.value);
-            box.closest('li')?.classList.toggle('mbtb-type-off', hidden);
+        for (const box of boxes()) {
+            const hidden = off.has(nameOf(box));
+            const item = box.closest('li');
+            item?.classList.toggle('mbtb-type-off', hidden);
+            if (item) item.style.setProperty('display', hidden ? 'none' : '', hidden ? 'important' : '');
             if (hidden && box.checked) box.click();
         }
-        button.classList.toggle('mbtb-types-active', off.size > 0);
         button.title = off.size ? `${off.size} image type${off.size > 1 ? 's' : ''} switched off` : 'Choose which image types are offered';
     }
     let panel = null;
     function close() { panel?.remove(); panel = null; }
     function open() {
+        const first = (() => { const list = document.querySelector('ul.cover-art-type-checkboxes'); return list ? [...list.querySelectorAll('input[type="checkbox"]')] : null; })();
         const colors = getComputedStyle(document.body);
         panel = mbtbEl('div', { className: 'mbtb-types-panel',
             style: `background:${colors.backgroundColor};color:${colors.color}` },
-        ...TYPES.map(([id, name]) => {
-            const tick = mbtbEl('input', { type: 'checkbox', checked: !off.has(id) });
+        ...(first ? first.map(nameOf) : NAMES).map(name => {
+            const tick = mbtbEl('input', { type: 'checkbox', checked: !off.has(name) });
             tick.addEventListener('change', () => {
-                if (tick.checked) off.delete(id); else off.add(id);
+                if (tick.checked) off.delete(name); else off.add(name);
                 GM_setValue(KEY, [...off]);
                 apply();
             });
