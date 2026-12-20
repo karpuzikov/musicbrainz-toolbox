@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.271
+// @version      1.0.272
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26918,6 +26918,12 @@ const mbtbMixed = (() => {
         .filter(track => kind !== 'recording' || track.recording?.id === gid)
         .map(track => track.title)];
 
+    // Names a track or recording is credited with.
+    const creditWrong = credit => (credit || []).some(part => wrong(part.name || ''));
+    const releaseCreditWrong = release => (release.media || []).flatMap(medium => medium.tracks || [])
+        .filter(track => kind !== 'recording' || track.recording?.id === gid)
+        .some(track => creditWrong(track['artist-credit']));
+
     let started = false;
     const tool = mbtbTrackBar({ label: 'Fix mixed letters', order: 6,
         title: 'Find titles that mix Latin and Cyrillic letters', onOpen: () => { if (!started) scan().catch(warn); } });
@@ -26931,17 +26937,19 @@ const mbtbMixed = (() => {
         if (kind === 'recording') {
             const title = document.querySelector('#content .recordingheader h1 bdi')?.textContent || '';
             recordings = [{ id: gid, title }];
-            releases = await all(`release?recording=${gid}&inc=recordings`, 'release', progress);
+            releases = await all(`release?recording=${gid}&inc=recordings+artist-credits`, 'release', progress);
         } else {
-            recordings = await all(`recording?artist=${gid}`, 'recording', progress);
+            recordings = await all(`recording?artist=${gid}&inc=artist-credits`, 'recording', progress);
             releases = [
-                ...await all(`release?artist=${gid}&inc=recordings`, 'release', progress),
-                ...await all(`release?track_artist=${gid}&inc=recordings`, 'release', progress),
+                ...await all(`release?artist=${gid}&inc=recordings+artist-credits`, 'release', progress),
+                ...await all(`release?track_artist=${gid}&inc=recordings+artist-credits`, 'release', progress),
             ];
         }
+        // Recordings whose credit (not title) is mixed: fixed in a release's editor.
+        const creditOnly = recordings.filter(recording => !wrong(recording.title) && creditWrong(recording['artist-credit'])).length;
         recordings = recordings.filter(recording => wrong(recording.title));
         releases = [...new Map(releases.map(release => [release.id, release])).values()]
-            .filter(release => releaseTitles(release).some(wrong));
+            .filter(release => releaseTitles(release).some(wrong) || releaseCreditWrong(release));
         // Leave out what open edits already fix.
         const total = recordings.length + releases.length;
         let checked = 0;
@@ -26949,13 +26957,13 @@ const mbtbMixed = (() => {
             const left = [];
             for (const item of items) {
                 progress(`Checking open edits ${++checked}/${total}...`);
-                if ((await unfixed(`${type}/${item.id}`, titles(item))).length) left.push(item);
+                if ((await unfixed(`${type}/${item.id}`, titles(item))).length || (type === 'release' && releaseCreditWrong(item))) left.push(item);
             }
             return left;
         };
         recordings = await keep(recordings, 'recording', recording => [recording.title]);
         releases = await keep(releases, 'release', releaseTitles);
-        show(recordings, releases, total - recordings.length - releases.length);
+        show(recordings, releases, total - recordings.length - releases.length, creditOnly);
     }
 
     function column(heading, rows, label, run) {
@@ -26966,11 +26974,12 @@ const mbtbMixed = (() => {
         return mbtbEl('div', {}, mbtbEl('label', {}, every, ` ${heading} (${rows.length})`),
             mbtbEl('ul', {}, ...rows.map((row, i) => mbtbEl('li', {}, ticks[i], ' ', row.text))), button);
     }
-    function show(recordings, releases, pending) {
-        const waiting = pending ? `${pending} already in open edits` : '';
+    function show(recordings, releases, pending, creditOnly = 0) {
+        const waiting = [pending ? `${pending} already in open edits` : '',
+            !releases.length && creditOnly ? `${creditOnly} recording${creditOnly > 1 ? 's' : ''} credited with mixed letters (no release to edit them in)` : ''].filter(Boolean).join('; ');
         if (!recordings.length && !releases.length) {
             tool.set([null]);
-            tool.setStatus(waiting || 'No mixed letters', 'ok');
+            tool.setStatus(waiting || 'No mixed letters', waiting ? 'warn' : 'ok');
             return;
         }
         const columns = mbtbEl('div', { className: 'mbtb-mixed-lists' },
