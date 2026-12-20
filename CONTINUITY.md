@@ -601,3 +601,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.269 (Under construction ⚠️): "Fill from files/ISRCs/Match by AcoustID" set the editor track parser options (numbers on, artists off, lengths on) for their own parse and restore them, because the parser follows the user's saved options and could put titles in the number column. Cause of the broken Музыка. Ру 4 tracklist NOT confirmed (what was pressed is unknown). NOT RUN: real editor.
 
 - 1.0.270 (Under construction ⚠️): "Fix mixed letters" also appears (and fixes) when only a track artist credit name has mixed letters (the credited name changes, a linked artist stays). Mock test with a stubbed editor model: button "(1)", name fixed. NOT RUN: real editor.
+
+- 1.0.271 (Under construction ⚠️): a pasted Apple Music artist link on artist add/edit pages gets both "purchase for download" and "streaming page" (as album links do on releases); types found by id (176/194) or by the list label; edit note line added to the artist edit note. NOT RUN anywhere (syntax and scope checks only; needs a real artist edit page).

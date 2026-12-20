@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.270
+// @version      1.0.271
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24468,15 +24468,24 @@ function mbtbArtRank(ticked) {
 })();
 
 
-// Apple Music release link: a pasted album link gets both relationship types,
-// "purchase for download" and "streaming page". Release add and edit pages
-// only. Nothing is submitted.
+// Apple Music link: a pasted album link (release pages) or artist link (artist
+// pages) gets both relationship types, "purchase for download" and
+// "streaming page". Release and artist add and edit pages. Nothing is submitted.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
-    if (!/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
+    const onArtist = /^\/artist\/(?:create|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname);
+    if (!onArtist && !/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    const APPLE = /^\s*https?:\/\/(?:music|itunes)\.apple\.com\/(?:[a-z]{2}\/)?album\//i;
-    const TYPES = ['74', '980']; // purchase for download, streaming page (release-URL)
+    const APPLE = onArtist ? /^\s*https?:\/\/(?:music|itunes)\.apple\.com\/(?:[a-z]{2}\/)?artist\//i
+        : /^\s*https?:\/\/(?:music|itunes)\.apple\.com\/(?:[a-z]{2}\/)?album\//i;
+    // purchase for download, streaming page: found by type id or by the name the list shows
+    const TYPES = onArtist
+        ? [{ ids: ['176'], label: /^purchase\b.*download/i }, { ids: ['194'], label: /^streaming\b(?!.*free)/i }]
+        : [{ ids: ['74'], label: /^purchase\b.*download/i }, { ids: ['980'], label: /^streaming page/i }];
+    const optionOf = (select, type) => [...select.options].find(option => !option.disabled
+        && (type.ids.includes(option.value) || type.label.test(option.textContent.trim())));
+    const has = (select, type) => select.value && type.ids.includes(select.value)
+        || (select.selectedOptions[0] && type.label.test(select.selectedOptions[0].textContent.trim()));
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
     // The link's own rows: its type rows and its "Add another relationship" row.
@@ -24498,7 +24507,11 @@ function mbtbArtRank(ticked) {
         const what = 'Added: the Apple Music link as purchase for download and streaming page';
         const url = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const editNote = page.MB?.releaseEditor?.rootField?.editNote;
-        if (typeof editNote === 'function') editNote(mbtbNote(editNote(), what, url));
+        if (typeof editNote === 'function') { editNote(mbtbNote(editNote(), what, url)); return; }
+        const area = document.querySelector('textarea.edit-note, textarea[name$=".edit_note"]');
+        if (!area) return;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, mbtbNote(area.value, what, url));
+        area.dispatchEvent(new Event('input', { bubbles: true }));
     }
     async function addTypes(id) {
         let changed = false;
@@ -24507,12 +24520,13 @@ function mbtbArtRank(ticked) {
             const rows = rowsOf(id);
             if (!document.getElementById(id)?.querySelector('a.url')) continue; // not accepted yet
             const selects = rows.map(row => row.querySelector('select.link-type')).filter(Boolean);
-            const missing = TYPES.find(type => !selects.some(select => select.value === type));
+            const missing = TYPES.find(type => !selects.some(select => has(select, type)));
             if (!missing) break;
             const empty = selects.find(select => !select.value);
             if (empty) {
-                if (![...empty.options].some(option => option.value === missing && !option.disabled)) break;
-                choose(empty, missing);
+                const option = optionOf(empty, missing);
+                if (!option) break;
+                choose(empty, option.value);
                 changed = true;
             } else {
                 const add = rows.map(row => row.querySelector('button.add-item')).find(Boolean);
