@@ -609,3 +609,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.273 (Under construction ⚠️): Add cover art: "⚙ Types" button beside "Select images..." opens a checklist of the 18 image types; unticked types are hidden on every queued image (and unticked if ticked), remembered. Mock page test (hide, untick, count in tooltip). NOT RUN: real Add cover art page (anchor text "Select images" and ul.cover-art-type-checkboxes assumed from the existing sort code).
 
 - 1.0.274 (Under construction ⚠️): cover art type switch-off now goes by the type name shown on the page (not guessed ids, which hid the wrong boxes: Top/Bottom/Panel stayed), the panel lists the page's own types, hiding uses inline !important. Earlier choices reset (new storage key). Mock test incl. narrow window. NOT RUN: real Add cover art page.
+
+- 1.0.275 (Under construction ⚠️): Add cover art hides the help paragraphs ("Select all types that apply...", "Only upload images...", both edit note advice paragraphs; the "Edit note" heading stays). Found by their opening words. Mock test only; NOT RUN on the real page (if the real text is bare text in a wrapper, it will not hide).

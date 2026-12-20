@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.274
+// @version      1.0.275
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24160,6 +24160,35 @@ function mbtbArtRank(ticked) {
     const run = () => { place(); apply(); };
     new MutationObserver(run).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
     run();
+})();
+
+// Add cover art: the long help paragraphs are hidden (the types hint under every
+// image, the upload rules, and the edit note advice).
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/[0-9a-f-]{36}\/add-cover-art\/?$/i.test(location.pathname)) return;
+    const STARTS = ['Select all types that apply.', 'Only upload images that match this specific release',
+        'Entering an edit note that describes', 'Even just providing a URL or two is helpful'];
+    const style = document.createElement('style');
+    style.textContent = '.mbtb-help-text { display: none !important; }';
+    document.head.append(style);
+    const text = element => (element.textContent || '').replace(/\s+/g, ' ').trim();
+    function hide() {
+        const found = [...document.querySelectorAll('#content p, #content div, #content span, #content li')]
+            .filter(element => STARTS.some(start => text(element).startsWith(start)));
+        // The innermost element holding the text; a wrapper that only starts with it is left alone.
+        for (const element of found) {
+            if (found.some(other => other !== element && element.contains(other))) continue;
+            if (!element.classList.contains('mbtb-help-text')) element.classList.add('mbtb-help-text');
+        }
+    }
+    let queued = false;
+    new MutationObserver(() => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; hide(); });
+    }).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
+    hide();
 })();
 
 // Tidal cover art without tidal.com: Enhanced Cover Art Uploads (ECAU) gets
