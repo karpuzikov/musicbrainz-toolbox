@@ -599,3 +599,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.268 (Under construction ⚠️): kept mixed-letter words are also saved in the site's own storage (localStorage), not only Tampermonkey's, so they survive a script reinstall. Cause of the lost "Revoльvers" keep NOT confirmed. Mock test: keep, reload, stays kept. NOT RUN: real MusicBrainz.
 
 - 1.0.269 (Under construction ⚠️): "Fill from files/ISRCs/Match by AcoustID" set the editor track parser options (numbers on, artists off, lengths on) for their own parse and restore them, because the parser follows the user's saved options and could put titles in the number column. Cause of the broken Музыка. Ру 4 tracklist NOT confirmed (what was pressed is unknown). NOT RUN: real editor.
+
+- 1.0.270 (Under construction ⚠️): "Fix mixed letters" also appears (and fixes) when only a track artist credit name has mixed letters (the credited name changes, a linked artist stays). Mock test with a stubbed editor model: button "(1)", name fixed. NOT RUN: real editor.
