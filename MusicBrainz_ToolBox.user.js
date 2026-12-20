@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.275
+// @version      1.0.276
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27104,6 +27104,203 @@ const mbtbMixed = (() => {
         const { skipped } = await mbtbCreateEdits(rows.map(({ id, title }) => ({ edit_type: 72, to_edit: id, name: mbtbMixed.fix(title) })),
             fixedNote('').replace(WHAT, `${WHAT}:\n${rows.map(({ title }) => `${title} → ${mbtbMixed.fix(title)}`).join('\n')}`));
         tool.setStatus(`${rows.length - skipped} submitted` + (skipped ? `, ${skipped} already pending` : ''), 'ok');
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Duplicate recordings: on an artist's recordings page, "Find duplicates" looks
+// for recordings with the same title, a shared AcoustID or a shared ISRC and a
+// length within 7 seconds. Then it checks what speaks against a merge: release
+// groups with conflicting secondary types (Live, DJ-mix, Remix, Demo...) and
+// words in the disambiguations (live, demo, explicit, clean, another version...).
+// Nothing is changed; "Queue merge" puts a group into MusicBrainz's merge queue.
+(() => {
+    if (!MBTB_ON_MB || !mbtbLoggedIn()) return;
+    const gid = /^\/artist\/([0-9a-f-]{36})\/recordings\/?$/i.exec(location.pathname)?.[1];
+    if (!gid) return;
+    const MAX_DIFF = 7000; // ms
+    const CONFLICT_TYPES = ['Live', 'DJ-mix', 'Remix', 'Demo', 'Mixtape/Street', 'Interview', 'Spokenword', 'Audio drama', 'Audiobook'];
+    const WORDS = [['live', /\blive\b/], ['demo', /\bdemo\b/], ['explicit', /\bexplicit\b/], ['clean', /\b(?:clean|censored|radio safe)\b/],
+        ['radio edit', /\bradio\b|\bedit\b/], ['remix', /\bremix|\bmix\b|\brmx\b/], ['instrumental', /\binstrumental\b/],
+        ['acoustic', /\bacoustic\b|\bunplugged\b/], ['a cappella', /\ba cappella\b|\bacapella\b/], ['karaoke', /\bkaraoke\b/],
+        ['another version', /\b(?:another|alternate|alternative|different|alt|original|single|album|early|new|old) version\b|\bversion\b/],
+        ['remaster', /\bremaster/], ['mono/stereo', /\bmono\b|\bstereo\b/], ['extended', /\bextended\b/], ['session', /\bsession\b|\brehearsal\b/],
+        ['cover', /\bcover\b/], ['skit/intro', /\b(?:skit|intro|outro|interlude)\b/]];
+    const tool = mbtbTrackBar({ label: 'Find duplicates', order: 7,
+        title: 'Find recordings of this artist that look like duplicates (same title, AcoustID or ISRC, length within 7 s)',
+        onOpen: () => { if (!started) scan().catch(error => console.warn('[MusicBrainz ToolBox] duplicates', error)); } });
+    let started = false;
+
+    async function all(path, list, progress) {
+        const found = [];
+        for (let offset = 0, total = 1; offset < total;) {
+            const data = await mbtbWs(`${path}&limit=100&offset=${offset}`);
+            const items = data[`${list}s`] || [];
+            total = data[`${list}-count`] || 0;
+            offset += items.length;
+            found.push(...items);
+            progress(`${list}s ${offset}/${total}`);
+            if (!items.length) break;
+        }
+        return found;
+    }
+    async function acoustids(ids, progress) {
+        const cache = mbtbRecCache.all();
+        const result = new Map();
+        const need = [];
+        for (const id of ids) {
+            if (mbtbRecCache.fresh(cache[id], 'a') && cache[id].a?.length) result.set(id, cache[id].a); else need.push(id);
+        }
+        for (let n = 0; n < need.length; n += 50) {
+            progress(`AcoustIDs ${Math.min(n + 50, need.length)}/${need.length}`);
+            const query = need.slice(n, n + 50).map(id => `mbid=${id}`).join('&');
+            let data = null;
+            while (!data) {
+                try {
+                    const response = await fetch(`https://api.acoustid.org/v2/track/list_by_mbid?format=json&batch=1&${query}`, { signal: AbortSignal.timeout(30000) });
+                    if (response.ok) { const body = await response.json(); if (body.status === 'ok') data = body.mbids || []; }
+                } catch { /* retried */ }
+                if (!data) await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            const updates = {};
+            for (const entry of data) updates[entry.mbid] = (entry.tracks || []).map(track => track.id);
+            for (const id of need.slice(n, n + 50)) if (!updates[id]) updates[id] = [];
+            mbtbRecCache.put(updates, 'a');
+            for (const [id, values] of Object.entries(updates)) result.set(id, values);
+            await new Promise(resolve => setTimeout(resolve, 400));
+        }
+        return result;
+    }
+
+    // Same song, whatever the case, accents, punctuation or look-alike letters.
+    const titleKey = title => mbtbMixed.fix(String(title || '')).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+        .replace(/&/g, 'and').replace(/[^\p{L}\p{N}]+/gu, '');
+    const wordsOf = text => new Set(WORDS.filter(([, pattern]) => pattern.test(mbtbLoose(text))).map(([name]) => name));
+    const clock = ms => (ms ? mbtbClock(ms) : '?:??');
+
+    async function scan() {
+        started = true;
+        const progress = text => tool.setStatus(`Reading ${text}...`);
+        tool.set([null]);
+        progress('recordings');
+        const recordings = (await all(`recording?artist=${gid}&inc=isrcs`, 'recording', progress))
+            .map(recording => ({ id: recording.id, title: recording.title, comment: recording.disambiguation || '', length: recording.length || 0,
+                isrcs: recording.isrcs || [], releases: [] }));
+        const byId = new Map(recordings.map(recording => [recording.id, recording]));
+        progress('releases');
+        const groups = new Map(); // release id -> release group
+        for (const path of [`release?artist=${gid}&inc=recordings+release-groups`, `release?track_artist=${gid}&inc=recordings+release-groups`]) {
+            for (const release of await all(path, 'release', progress)) {
+                if (release['release-group']) groups.set(release.id, release['release-group']);
+                for (const track of (release.media || []).flatMap(medium => [...(medium.tracks || []), ...(medium['data-tracks'] || [])])) {
+                    const recording = byId.get(track.recording?.id);
+                    if (recording && !recording.releases.includes(release.id)) recording.releases.push(release.id);
+                }
+            }
+        }
+        const prints = await acoustids(recordings.map(recording => recording.id), text => tool.setStatus(`Reading ${text}...`));
+        tool.setStatus('Comparing...');
+
+        // Candidate pairs: same title, same AcoustID or same ISRC; length within 7 s.
+        const index = (keyOf) => {
+            const map = new Map();
+            recordings.forEach((recording, at) => {
+                for (const key of keyOf(recording)) {
+                    if (!key) continue;
+                    if (!map.has(key)) map.set(key, []);
+                    map.get(key).push(at);
+                }
+            });
+            return map;
+        };
+        const pairs = new Map(); // "a:b" -> reasons
+        const add = (a, b, reason) => {
+            if (a === b) return;
+            const [x, y] = a < b ? [a, b] : [b, a];
+            const left = recordings[x], right = recordings[y];
+            // Lengths decide; a title alone is not enough when a length is missing.
+            if (left.length && right.length ? Math.abs(left.length - right.length) > MAX_DIFF : reason === 'title') return;
+            const key = `${x}:${y}`;
+            if (!pairs.has(key)) pairs.set(key, new Set());
+            pairs.get(key).add(reason);
+        };
+        for (const [reason, map] of [['title', index(recording => [titleKey(recording.title)])],
+            ['AcoustID', index(recording => prints.get(recording.id) || [])], ['ISRC', index(recording => recording.isrcs)]]) {
+            for (const list of map.values()) {
+                for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) add(list[a], list[b], reason);
+            }
+        }
+
+        // What speaks against a merge.
+        const typesOf = recording => {
+            const kinds = recording.releases.map(id => groups.get(id)).filter(Boolean);
+            return CONFLICT_TYPES.map(type => ({ type, all: kinds.length > 0 && kinds.every(g => (g['secondary-types'] || []).includes(type)),
+                none: kinds.length > 0 && kinds.every(g => !(g['secondary-types'] || []).includes(type)) }));
+        };
+        const conflicts = (left, right) => {
+            const found = [];
+            const a = typesOf(left), b = typesOf(right);
+            a.forEach((entry, at) => {
+                if ((entry.all && b[at].none) || (entry.none && b[at].all)) {
+                    found.push(`${entry.type} release group: ${entry.all ? 'only the first' : 'only the second'}`);
+                }
+            });
+            const x = wordsOf(left.comment), y = wordsOf(right.comment);
+            const differ = [...x].filter(word => !y.has(word)).concat([...y].filter(word => !x.has(word)));
+            if (differ.length) found.push(`disambiguation: ${[...new Set(differ)].join(', ')}`);
+            return found;
+        };
+
+        // Groups of connected recordings.
+        const parent = recordings.map((_, at) => at);
+        const find = at => { while (parent[at] !== at) { parent[at] = parent[parent[at]]; at = parent[at]; } return at; };
+        for (const key of pairs.keys()) { const [x, y] = key.split(':').map(Number); parent[find(x)] = find(y); }
+        const clusters = new Map();
+        recordings.forEach((_, at) => { const root = find(at); if (!clusters.has(root)) clusters.set(root, []); clusters.get(root).push(at); });
+        const result = [...clusters.values()].filter(list => list.length > 1).map(list => {
+            const reasons = new Set(), why = [];
+            for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
+                const found = pairs.get(`${Math.min(list[a], list[b])}:${Math.max(list[a], list[b])}`);
+                found?.forEach(reason => reasons.add(reason));
+                const bad = conflicts(recordings[list[a]], recordings[list[b]]);
+                if (bad.length) why.push(`#${a + 1} / #${b + 1}: ${bad.join('; ')}`);
+            }
+            return { list, reasons: [...reasons], why };
+        });
+        show(recordings, groups, prints, result);
+    }
+
+    function show(recordings, groups, prints, result) {
+        const likely = result.filter(item => !item.why.length), unsure = result.filter(item => item.why.length);
+        const typeText = recording => [...new Set(recording.releases.map(id => groups.get(id)).filter(Boolean)
+            .map(g => [g['primary-type'], ...(g['secondary-types'] || [])].filter(Boolean).join(' + ') || 'no type'))].join(', ') || 'no release';
+        const queue = ids => {
+            const form = mbtbEl('form', { method: 'post', action: '/recording/merge_queue', target: '_blank', style: 'display:none' },
+                ...ids.map(id => mbtbEl('input', { name: 'add-to-merge', value: id })));
+            document.body.append(form);
+            form.submit();
+            form.remove();
+        };
+        const block = (item, n) => {
+            const ids = item.list.map(at => recordings[at].id);
+            const rows = item.list.map((at, k) => {
+                const recording = recordings[at];
+                return mbtbEl('li', {}, `#${k + 1} `, mbtbEl('a', { href: `/recording/${recording.id}` }, recording.title),
+                    recording.comment ? mbtbEl('span', { className: 'comment' }, ` (${recording.comment})`) : '',
+                    ` · ${clock(recording.length)} · ${typeText(recording)}`,
+                    recording.isrcs.length ? ` · ${recording.isrcs.join(' ')}` : '',
+                    (prints.get(recording.id) || []).length ? ` · AcoustID ${prints.get(recording.id)[0].slice(0, 8)}${prints.get(recording.id).length > 1 ? ` +${prints.get(recording.id).length - 1}` : ''}` : '');
+            });
+            return mbtbEl('div', { style: 'margin:.4em 0 .8em' },
+                mbtbEl('strong', {}, `Group ${n} `), mbtbEl('span', { className: 'comment' }, `matched by ${item.reasons.join(', ')}`), ' ',
+                mbtbFormButton('Queue merge', 'Add these recordings to the merge queue (opens the merge page in a new tab)', () => queue(ids)),
+                mbtbEl('ul', { style: 'margin:.2em 0 0 1.2em' }, ...rows),
+                item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, ...item.why.flatMap(text => [text, mbtbEl('br')])) : '');
+        };
+        if (!result.length) { tool.set([null]); tool.setStatus('No duplicate recordings found', 'ok'); return; }
+        const part = (heading, items, from) => items.length ? mbtbEl('div', {}, mbtbEl('h3', {}, `${heading} (${items.length})`), ...items.map((item, k) => block(item, from + k + 1))) : '';
+        tool.set([null, mbtbEl('div', {}, part('Likely duplicates', likely, 0), part('Matching, but something speaks against a merge', unsure, likely.length))]);
+        tool.setStatus(`${likely.length} likely, ${unsure.length} doubtful`, likely.length ? 'warn' : 'ok');
     }
 })();
 
