@@ -603,3 +603,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.270 (Under construction ⚠️): "Fix mixed letters" also appears (and fixes) when only a track artist credit name has mixed letters (the credited name changes, a linked artist stays). Mock test with a stubbed editor model: button "(1)", name fixed. NOT RUN: real editor.
 
 - 1.0.271 (Under construction ⚠️): a pasted Apple Music artist link on artist add/edit pages gets both "purchase for download" and "streaming page" (as album links do on releases); types found by id (176/194) or by the list label; edit note line added to the artist edit note. NOT RUN anywhere (syntax and scope checks only; needs a real artist edit page).
+
+- 1.0.272 (Under construction ⚠️): the artist/recording "Fix mixed letters" scan also looks at artist credit names: releases with a mixed track credit are listed (their editor now fixes credits, 1.0.270); recordings credited with mixed letters but in no such release are counted in the status instead of "No mixed letters". NOT RUN: syntax and scope checks only (web service shape for track credits not re-checked, server was busy).
