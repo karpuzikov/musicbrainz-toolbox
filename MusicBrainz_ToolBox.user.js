@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.269
+// @version      1.0.270
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26672,12 +26672,25 @@ const mbtbMixed = (() => {
             return recording && !track.updateRecordingTitle() && fixable(recording.gid && `recording/${recording.gid}`, recording.name)
                 && mbtbMixed.fix(recording.name) === mbtbMixed.fix(track.name());
         });
+    // Tracks whose artist credit has a mixed-letter name: { track, names }.
+    // Only the name the track is credited with changes; a linked artist stays.
+    const artistFixes = () => (view.MB?.releaseEditor?.rootField?.release?.()?.mediums?.() || [])
+        .flatMap(medium => medium.tracks())
+        .map(track => ({ track, names: track.artistCredit?.()?.names }))
+        .filter(({ names }) => Array.isArray(names) && names.some(part => wrong(part.name || '')));
+    function fixArtists(fixes) {
+        for (const { track, names } of fixes) {
+            track.artistCredit({ ...track.artistCredit(), names: names.map(part => ({ ...part, name: mbtbMixed.fix(part.name || '') })) });
+        }
+    }
     function fixRelease(button) {
+        const artists = artistFixes();
+        fixArtists(artists);
         const changedFields = releaseFields().filter(input => fixable(editingKey, input.value));
         changedFields.forEach(input => set(input, mbtbMixed.fix(input.value)));
         const recordings = recordingFixes();
         recordings.forEach(track => track.updateRecordingTitle(true));
-        const changed = Math.max(changedFields.length, recordings.length);
+        const changed = Math.max(changedFields.length, recordings.length, artists.length);
         const note = document.querySelector('#edit-note-text, textarea.edit-note');
         if (changed && note) set(note, fixedNote(note.value));
         button.textContent = `Fixed ${changed}`;
@@ -26744,7 +26757,7 @@ const mbtbMixed = (() => {
     }
     function releaseButtons() {
         rowKeeps();
-        const count = Math.max(releaseFields().filter(input => fixable(editingKey, input.value)).length, recordingFixes().length);
+        const count = Math.max(releaseFields().filter(input => fixable(editingKey, input.value)).length, recordingFixes().length, artistFixes().length);
         const label = `Fix mixed letters (${count})`;
         for (const swap of document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')) {
             let button = swap.parentElement.querySelector(':scope > .mbtb-fix-mixed');
