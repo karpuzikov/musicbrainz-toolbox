@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.272
+// @version      1.0.273
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24091,6 +24091,72 @@ function mbtbArtRank(ticked) {
     document.addEventListener('click', event => {
         if (event.target.matches?.('ul.cover-art-type-checkboxes input')) setTimeout(sort, 0);
     });
+})();
+
+// Add cover art: a gear button beside "Select images..." opens a checklist of
+// the image types. Unticked types are switched off: their boxes are hidden on
+// every queued image (and unticked if something ticked them). Remembered.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/[0-9a-f-]{36}\/add-cover-art\/?$/i.test(location.pathname)) return;
+    const KEY = 'mbtb-cover-types-off';
+    // MusicBrainz's cover art type ids.
+    const TYPES = [['1', 'Front'], ['2', 'Back'], ['3', 'Booklet'], ['4', 'Medium'], ['5', 'Obi'], ['6', 'Spine'],
+        ['7', 'Track'], ['8', 'Other'], ['9', 'Tray'], ['10', 'Sticker'], ['11', 'Poster'], ['12', 'Liner'],
+        ['13', 'Watermark'], ['14', 'Raw/Unedited'], ['15', 'Matrix/Runout'], ['16', 'Top'], ['17', 'Bottom'], ['18', 'Panel']];
+    let off = new Set(GM_getValue(KEY, []).map(String));
+    const style = document.createElement('style');
+    style.textContent = `li.mbtb-type-off { display: none !important; }
+        .mbtb-types-panel { position: absolute; z-index: 100; padding: 6px 10px; border: 1px solid #888; font-size: 12px;
+            box-shadow: 0 2px 6px rgba(0,0,0,.4); columns: 3; column-gap: 1.2em; }
+        .mbtb-types-panel label { display: block; white-space: nowrap; margin: 1px 0; }`;
+    document.head.append(style);
+
+    function apply() {
+        for (const box of document.querySelectorAll('ul.cover-art-type-checkboxes input[type="checkbox"]')) {
+            const hidden = off.has(box.value);
+            box.closest('li')?.classList.toggle('mbtb-type-off', hidden);
+            if (hidden && box.checked) box.click();
+        }
+        button.classList.toggle('mbtb-types-active', off.size > 0);
+        button.title = off.size ? `${off.size} image type${off.size > 1 ? 's' : ''} switched off` : 'Choose which image types are offered';
+    }
+    let panel = null;
+    function close() { panel?.remove(); panel = null; }
+    function open() {
+        const colors = getComputedStyle(document.body);
+        panel = mbtbEl('div', { className: 'mbtb-types-panel',
+            style: `background:${colors.backgroundColor};color:${colors.color}` },
+        ...TYPES.map(([id, name]) => {
+            const tick = mbtbEl('input', { type: 'checkbox', checked: !off.has(id) });
+            tick.addEventListener('change', () => {
+                if (tick.checked) off.delete(id); else off.add(id);
+                GM_setValue(KEY, [...off]);
+                apply();
+            });
+            return mbtbEl('label', {}, tick, ` ${name}`);
+        }));
+        const at = button.getBoundingClientRect();
+        panel.style.left = `${at.left + scrollX}px`;
+        panel.style.top = `${at.bottom + scrollY + 2}px`;
+        document.body.append(panel);
+    }
+    const button = mbtbEl('button', { type: 'button', className: 'styled-button', title: 'Choose which image types are offered',
+        onclick: event => { event.stopPropagation(); if (panel) close(); else open(); } }, '⚙ Types');
+    document.addEventListener('click', event => { if (event.isTrusted && panel && !panel.contains(event.target) && event.target !== button) close(); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+
+    // Beside "Select images...".
+    function place() {
+        if (button.isConnected) return;
+        const anchor = [...document.querySelectorAll('#content button, #content input[type="button"], #content label, #content span')]
+            .find(element => /^\s*Select images/i.test(element.textContent || element.value || '') && !element.querySelector('button'));
+        if (!anchor) return;
+        anchor.after(' ', button);
+    }
+    const run = () => { place(); apply(); };
+    new MutationObserver(run).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
+    run();
 })();
 
 // Tidal cover art without tidal.com: Enhanced Cover Art Uploads (ECAU) gets
