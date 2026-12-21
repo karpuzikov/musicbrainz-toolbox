@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.278
+// @version      1.0.279
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27280,29 +27280,38 @@ const mbtbMixed = (() => {
         const typeText = recording => [...new Set(recording.releases.map(id => groups.get(id)).filter(Boolean)
             .map(g => [g['primary-type'], ...(g['secondary-types'] || [])].filter(Boolean).join(' + ') || 'no type'))].join(', ') || 'no release';
         // The merge queue takes database ids, not MBIDs, so they are looked up
-        // first. The tab is opened at once (a later one would be blocked) and
-        // the queue is emptied, so groups never pile up into one merge.
-        const rowId = async mbid => {
+        // first. The queue is emptied (groups never pile up into one merge) and
+        // filled in the background, then the merge page is opened. No blank tab
+        // is prepared in advance: it could stay blank.
+        const answered = async (url, init) => {
             for (;;) {
                 try {
-                    const response = await fetch(`/ws/js/entity/${mbid}`, { credentials: 'same-origin', signal: AbortSignal.timeout(30000) });
-                    if (response.ok) return (await response.json()).id;
+                    const response = await fetch(url, { credentials: 'same-origin', signal: AbortSignal.timeout(30000), ...init });
+                    if (response.status !== 429 && response.status < 500) return response;
                 } catch { /* retried */ }
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
         };
-        const queue = async mbids => {
-            const name = `mbtb-merge-${Date.now()}`;
-            window.open('about:blank', name);
-            const ids = [];
-            for (const mbid of mbids) ids.push(await rowId(mbid));
-            await fetch('/recording/merge?submit=cancel', { credentials: 'same-origin', redirect: 'manual' }).catch(() => {});
-            const form = mbtbEl('form', { method: 'post', target: name, style: 'display:none',
-                action: `/recording/merge_queue?returnto=${encodeURIComponent(location.pathname)}` },
-            ...ids.map(id => mbtbEl('input', { name: 'add-to-merge', value: String(id) })));
-            document.body.append(form);
-            form.submit();
-            form.remove();
+        const queue = async (mbids, button) => {
+            const label = button.textContent;
+            button.disabled = true;
+            try {
+                const body = new URLSearchParams();
+                for (const [index, mbid] of mbids.entries()) {
+                    button.textContent = `Reading ${index + 1}/${mbids.length}`;
+                    body.append('add-to-merge', String((await (await answered(`/ws/js/entity/${mbid}`)).json()).id));
+                }
+                button.textContent = 'Opening';
+                await answered('/recording/merge?submit=cancel', { redirect: 'manual' });
+                const back = encodeURIComponent(location.pathname);
+                await answered(`/recording/merge_queue?returnto=${back}`, { method: 'POST', body, redirect: 'manual' });
+                const url = `${location.origin}/recording/merge?returnto=${back}`;
+                if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: true, insert: true, setParent: true });
+                else location.assign(url);
+            } finally {
+                button.disabled = false;
+                button.textContent = label;
+            }
         };
         const block = (item, n) => {
             const ids = item.list.map(at => recordings[at].id);
@@ -27316,7 +27325,7 @@ const mbtbMixed = (() => {
             });
             return mbtbEl('div', { style: 'margin:.4em 0 .8em' },
                 mbtbEl('strong', {}, `Group ${n} `), mbtbEl('span', { className: 'comment' }, `matched by ${item.reasons.join(', ')}`), ' ',
-                mbtbFormButton('Queue merge', 'Open the merge page for these recordings in a new tab (replaces the merge queue)', () => queue(ids)),
+                mbtbFormButton('Queue merge', 'Open the merge page for these recordings in a new tab (replaces the merge queue)', event => queue(ids, event.currentTarget)),
                 mbtbEl('ul', { style: 'margin:.2em 0 0 1.2em' }, ...rows),
                 item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, ...item.why.flatMap(text => [text, mbtbEl('br')])) : '');
         };
