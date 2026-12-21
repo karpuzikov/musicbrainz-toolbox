@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.277
+// @version      1.0.278
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27248,9 +27248,11 @@ const mbtbMixed = (() => {
                     found.push(`${entry.type} release group: ${entry.all ? 'only the first' : 'only the second'}`);
                 }
             });
-            const x = wordsOf(left.comment), y = wordsOf(right.comment);
+            const x = wordsOf(`${left.title} ${left.comment}`), y = wordsOf(`${right.title} ${right.comment}`);
             const differ = [...x].filter(word => !y.has(word)).concat([...y].filter(word => !x.has(word)));
-            if (differ.length) found.push(`disambiguation: ${[...new Set(differ)].join(', ')}`);
+            if (differ.length) found.push(`title or disambiguation: ${[...new Set(differ)].join(', ')}`);
+            // "X (A mix)" and "X (B mix)" share words but are not the same.
+            else if (titleKey(left.title) !== titleKey(right.title) && /[([]/.test(left.title + right.title)) found.push('the brackets in the titles differ');
             return found;
         };
 
@@ -27277,9 +27279,27 @@ const mbtbMixed = (() => {
         const likely = result.filter(item => !item.why.length), unsure = result.filter(item => item.why.length);
         const typeText = recording => [...new Set(recording.releases.map(id => groups.get(id)).filter(Boolean)
             .map(g => [g['primary-type'], ...(g['secondary-types'] || [])].filter(Boolean).join(' + ') || 'no type'))].join(', ') || 'no release';
-        const queue = ids => {
-            const form = mbtbEl('form', { method: 'post', action: '/recording/merge_queue', target: '_blank', style: 'display:none' },
-                ...ids.map(id => mbtbEl('input', { name: 'add-to-merge', value: id })));
+        // The merge queue takes database ids, not MBIDs, so they are looked up
+        // first. The tab is opened at once (a later one would be blocked) and
+        // the queue is emptied, so groups never pile up into one merge.
+        const rowId = async mbid => {
+            for (;;) {
+                try {
+                    const response = await fetch(`/ws/js/entity/${mbid}`, { credentials: 'same-origin', signal: AbortSignal.timeout(30000) });
+                    if (response.ok) return (await response.json()).id;
+                } catch { /* retried */ }
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+        };
+        const queue = async mbids => {
+            const name = `mbtb-merge-${Date.now()}`;
+            window.open('about:blank', name);
+            const ids = [];
+            for (const mbid of mbids) ids.push(await rowId(mbid));
+            await fetch('/recording/merge?submit=cancel', { credentials: 'same-origin', redirect: 'manual' }).catch(() => {});
+            const form = mbtbEl('form', { method: 'post', target: name, style: 'display:none',
+                action: `/recording/merge_queue?returnto=${encodeURIComponent(location.pathname)}` },
+            ...ids.map(id => mbtbEl('input', { name: 'add-to-merge', value: String(id) })));
             document.body.append(form);
             form.submit();
             form.remove();
@@ -27296,7 +27316,7 @@ const mbtbMixed = (() => {
             });
             return mbtbEl('div', { style: 'margin:.4em 0 .8em' },
                 mbtbEl('strong', {}, `Group ${n} `), mbtbEl('span', { className: 'comment' }, `matched by ${item.reasons.join(', ')}`), ' ',
-                mbtbFormButton('Queue merge', 'Add these recordings to the merge queue (opens the merge page in a new tab)', () => queue(ids)),
+                mbtbFormButton('Queue merge', 'Open the merge page for these recordings in a new tab (replaces the merge queue)', () => queue(ids)),
                 mbtbEl('ul', { style: 'margin:.2em 0 0 1.2em' }, ...rows),
                 item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, ...item.why.flatMap(text => [text, mbtbEl('br')])) : '');
         };
