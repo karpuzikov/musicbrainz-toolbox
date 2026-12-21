@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.279
+// @version      1.0.280
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -74,7 +74,8 @@ async function __mbtbRetryFetch(input, init) {
     for (let attempt = 1; ; attempt++) {
         try {
             const response = await __mbtbPageFetch(input instanceof Request ? input.clone() : input, requestInit);
-            if (!__mbtbNoAnswer(response.status)) return response;
+            // A redirect that is not followed reads as status 0, but it is an answer.
+            if (response.type === 'opaqueredirect' || !__mbtbNoAnswer(response.status)) return response;
             console.warn(`[MusicBrainz ToolBox] MusicBrainz ${response.status}; retry ${attempt} in 1 s.`);
         } catch (error) {
             console.warn(`[MusicBrainz ToolBox] MusicBrainz request failed (${error?.message || error}); retry ${attempt} in 1 s.`);
