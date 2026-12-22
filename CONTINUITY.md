@@ -621,3 +621,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.279 (Under construction ⚠️): duplicates "Queue merge" left a blank tab. No blank tab is prepared any more: ids are read (progress on the button), the queue is filled with a background POST, then /recording/merge opens with GM_openInTab. Cause of the blank tab not confirmed (/ws/js/entity answers fine on the real site). Mock test only. NOT RUN: real merge queue (needs a login), Tampermonkey.
 
 - 1.0.280 (Under construction ⚠️): duplicates "Queue merge" stuck on "Opening": the MusicBrainz retry wrapper treated an unfollowed redirect (status 0, type opaqueredirect; seen on the real site for /recording/merge and /recording/merge_queue) as no answer and repeated for ever. It is an answer now. Mock test through the wrapper. NOT RUN: logged-in merge queue, Tampermonkey.
+
+- 1.0.281 (Under construction ⚠️): removed the edit note line "Changed: the other credits with the same name on this release to the same artist" (requested); only the Script link is added. Checked the note output with mbtbNote in Node; NOT RUN in the release editor.

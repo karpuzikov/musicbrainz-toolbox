@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.280
+// @version      1.0.281
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2372,16 +2372,16 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const editNote = ed?.rootField?.editNote;
 
             if (typeof editNote === 'function') {
-                editNote(mbtbNote(editNote(), 'Changed: the other credits with the same name on this release to the same artist', SCRIPT_URL));
+                editNote(mbtbNote(editNote(), `Script: ${SCRIPT_URL}`, SCRIPT_URL));
                 return;
             }
 
             const textarea = document.querySelector(
                 '#edit-note-text, textarea.edit-note'
             );
-            if (!textarea || textarea.value.includes('Changed: the other credits with the same name on this release to the same artist')) return;
+            if (!textarea || textarea.value.includes(SCRIPT_URL)) return;
 
-            const next = mbtbNote(textarea.value, 'Changed: the other credits with the same name on this release to the same artist', SCRIPT_URL);
+            const next = mbtbNote(textarea.value, `Script: ${SCRIPT_URL}`, SCRIPT_URL);
 
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
