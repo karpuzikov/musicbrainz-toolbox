@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.283
+// @version      1.0.284
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26881,12 +26881,18 @@ const mbtbMixed = (() => {
         rowKeeps();
         const count = Math.max(releaseFields().filter(input => fixable(editingKey, input.value)).length, recordingFixes().length, artistFixes().length);
         const label = `Fix mixed letters (${count})`;
-        for (const swap of document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')) {
-            let button = swap.parentElement.querySelector(':scope > .mbtb-fix-mixed');
+        // Beside the track tools, and in the "Release information" heading for
+        // the fields of that tab.
+        const spots = [...document.querySelectorAll('#release-editor button[data-click="swapTitlesWithArtists"]')]
+            .map(swap => ({ host: swap.parentElement, add: button => swap.after(' ', button) }));
+        const heading = document.querySelector('#release-editor #information fieldset > legend');
+        if (heading) spots.push({ host: heading, add: button => heading.append(' ', button) });
+        for (const { host, add } of spots) {
+            let button = host.querySelector(':scope > .mbtb-fix-mixed');
             if (!button) {
                 button = mbtbEl('button', { type: 'button', className: 'mbtb-fix-mixed' }, label);
                 button.addEventListener('click', () => fixRelease(button));
-                swap.after(' ', button);
+                add(button);
             }
             if (button.hidden === Boolean(count)) button.hidden = !count;
             if (count && !button.textContent.startsWith('Fixed') && button.textContent !== label) button.textContent = label;
@@ -26963,13 +26969,22 @@ const mbtbMixed = (() => {
 
     // Sent here to check a release: open the tracklist, change nothing.
     if (EDITOR && new URLSearchParams(location.search).has('mbtb-mixed')) {
+        // Clicked until the tracklist stays open: an early click can be lost.
+        // The first click or key of the user's own ends it.
         let tries = 60;
+        let open = 0;
+        const stop = event => { if (!event || event.isTrusted) { clearInterval(timer); tries = 0; } };
         const timer = setInterval(() => {
             const tab = document.querySelector('#release-editor a[href="#tracklist"]');
             const ready = tab && view.MB?.releaseEditor?.rootField?.release?.()?.mediums?.().length;
-            if (ready) tab.click();
-            if (ready || --tries <= 0) clearInterval(timer);
+            if (ready) {
+                if (document.querySelector('#release-editor #tracklist')?.offsetParent) open++;
+                else { open = 0; tab.click(); }
+            }
+            if (open >= 3 || --tries <= 0) stop();
         }, 500);
+        document.addEventListener('pointerdown', stop, { once: true, capture: true });
+        document.addEventListener('keydown', stop, { once: true, capture: true });
     }
     if (EDITOR || FORM || !mbtbLoggedIn()) return;
 
