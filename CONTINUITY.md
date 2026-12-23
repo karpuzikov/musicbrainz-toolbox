@@ -623,3 +623,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.280 (Under construction ⚠️): duplicates "Queue merge" stuck on "Opening": the MusicBrainz retry wrapper treated an unfollowed redirect (status 0, type opaqueredirect; seen on the real site for /recording/merge and /recording/merge_queue) as no answer and repeated for ever. It is an answer now. Mock test through the wrapper. NOT RUN: logged-in merge queue, Tampermonkey.
 
 - 1.0.281 (Under construction ⚠️): removed the edit note line "Changed: the other credits with the same name on this release to the same artist" (requested); only the Script link is added. Checked the note output with mbtbNote in Node; NOT RUN in the release editor.
+
+- 1.0.282 (Under construction ⚠️): release editor "Fix mixed letters" (Tracklist tab) now also counts and fixes the release artist credit, not only track artists. Checked the function with stubs in Node; NOT RUN in the real release editor.
