@@ -625,3 +625,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.281 (Under construction ⚠️): removed the edit note line "Changed: the other credits with the same name on this release to the same artist" (requested); only the Script link is added. Checked the note output with mbtbNote in Node; NOT RUN in the release editor.
 
 - 1.0.282 (Under construction ⚠️): release editor "Fix mixed letters" (Tracklist tab) now also counts and fixes the release artist credit, not only track artists. Checked the function with stubs in Node; NOT RUN in the real release editor.
+
+- 1.0.283 (Under construction ⚠️): mixed-letter checks cover more fields. Release editor button: disambiguation, annotation, medium titles (with keep links). Artist/recording scan: release artist credit, release disambiguation, medium titles. Release page sidebar link: also artist credits, disambiguation, medium titles. Scan helpers checked in Node; NOT RUN on real pages. Still not checked: recording disambiguations in the artist scan and editor, label names.

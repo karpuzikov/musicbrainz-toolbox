@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.282
+// @version      1.0.283
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26780,7 +26780,8 @@ const mbtbMixed = (() => {
     // Release editor: the fields a release edit changes, and the tracks whose
     // recording needs the same new title as the track (ticked with the
     // editor's own "copy the title to the recording").
-    const releaseFields = () => [...document.querySelectorAll('#release-editor input.track-name, #release-editor input#name')];
+    const releaseFields = () => [...document.querySelectorAll(['input.track-name', 'input#name', 'input#comment',
+        'textarea#annotation', 'input[id^="medium-title-"]'].map(field => `#release-editor ${field}`).join(', '))];
     const recordingFixes = () => (view.MB?.releaseEditor?.rootField?.release?.()?.mediums?.() || [])
         .flatMap(medium => medium.tracks())
         .filter(track => {
@@ -26843,7 +26844,8 @@ const mbtbMixed = (() => {
     function rowKeeps() {
         for (const fieldset of document.querySelectorAll('#release-editor fieldset.advanced-medium')) {
             let line = fieldset.nextElementSibling?.classList.contains('mbtb-keeps') ? fieldset.nextElementSibling : null;
-            const found = [...new Set([...fieldset.querySelectorAll('tr.track')].flatMap(wordsIn))];
+            const found = [...new Set([...fieldset.querySelectorAll('tr.track')].flatMap(wordsIn)
+                .concat([...fieldset.querySelectorAll('input[id^="medium-title-"]')].flatMap(input => mbtbMixed.words(input.value))))];
             const undone = (line?.dataset.undo || '').split(' ').filter(Boolean);
             const signature = `${found.join(' ')}|${undone.join(' ')}`;
             if (!found.length && !undone.length) { line?.remove(); continue; }
@@ -26872,6 +26874,8 @@ const mbtbMixed = (() => {
         }
         const name = document.querySelector('#release-editor input#name');
         if (name) keepLink(name.parentElement, name, [...new Set(mbtbMixed.words(name.value))]);
+        const comment = document.querySelector('#release-editor input#comment');
+        if (comment) keepLink(comment.parentElement, comment, [...new Set(mbtbMixed.words(comment.value))]);
     }
     function releaseButtons() {
         rowKeeps();
@@ -26973,11 +26977,16 @@ const mbtbMixed = (() => {
     const warn = error => console.warn('[MusicBrainz ToolBox] mixed letters', error);
     if (MBTB_RELEASE_ID) {
         (async () => {
-            const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
-            const tracks = release.media.flatMap(medium => medium.tracks || []).map(track => track.title);
-            const left = await unfixed(`release/${MBTB_RELEASE_ID}`, [...tracks, release.title]);
-            if (!left.length) return;
-            const count = tracks.filter(title => left.includes(title)).length;
+            const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings+artist-credits');
+            const credit = item => (item['artist-credit'] || []).some(part => wrong(part.name || ''));
+            const media = release.media || [];
+            const tracks = media.flatMap(medium => medium.tracks || []);
+            const left = await unfixed(`release/${MBTB_RELEASE_ID}`,
+                [release.title, release.disambiguation, ...media.map(medium => medium.title), ...tracks.map(track => track.title)]
+                    .filter(Boolean));
+            const credited = credit(release) || tracks.some(credit);
+            if (!left.length && !credited) return;
+            const count = tracks.filter(track => left.includes(track.title) || credit(track)).length;
             sidebarLink(`Fix mixed letters (${count || 1})`, 'Open the release editor to check and fix them', editorUrl(MBTB_RELEASE_ID));
         })().catch(warn);
         return;
@@ -27017,16 +27026,18 @@ const mbtbMixed = (() => {
     // Titles of the release itself. A release whose own titles are clean has
     // nothing to edit, even when the recording behind a track is mixed. On a
     // recording's page only that recording's tracks count.
-    const releaseTitles = release => [release.title, ...(release.media || [])
-        .flatMap(medium => medium.tracks || [])
-        .filter(track => kind !== 'recording' || track.recording?.id === gid)
-        .map(track => track.title)];
+    const releaseTitles = release => [release.title, release.disambiguation,
+        ...(release.media || []).map(medium => medium.title),
+        ...(release.media || []).flatMap(medium => medium.tracks || [])
+            .filter(track => kind !== 'recording' || track.recording?.id === gid)
+            .map(track => track.title)].filter(Boolean);
 
     // Names a track or recording is credited with.
     const creditWrong = credit => (credit || []).some(part => wrong(part.name || ''));
-    const releaseCreditWrong = release => (release.media || []).flatMap(medium => medium.tracks || [])
-        .filter(track => kind !== 'recording' || track.recording?.id === gid)
-        .some(track => creditWrong(track['artist-credit']));
+    const releaseCreditWrong = release => creditWrong(release['artist-credit'])
+        || (release.media || []).flatMap(medium => medium.tracks || [])
+            .filter(track => kind !== 'recording' || track.recording?.id === gid)
+            .some(track => creditWrong(track['artist-credit']));
 
     let started = false;
     const tool = mbtbTrackBar({ label: 'Fix mixed letters', order: 6,
