@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.286
+// @version      1.0.287
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -626,8 +626,12 @@ if (MBTB_ON_MB) (() => {
         remember();
         let note = form.querySelector('.mbtb-pending');
         if (!note) {
-            note = mbtbEl('span', { className: 'mbtb-pending', style: 'margin-left:.5em; white-space:nowrap' });
-            (button || form.lastElementChild || form).after(note);
+            note = mbtbEl('span', { className: 'mbtb-pending', style: 'margin-left:.8em; white-space:nowrap' });
+            // The site floats its button rows: the text goes after the last
+            // button (Cancel), not between the two.
+            const row = button?.closest('.buttons');
+            if (row) { note.style.cssText += '; float:left; line-height:2.4'; row.append(note); }
+            else (button || form.lastElementChild || form).after(note);
         }
         if (note.dataset.busy) return;
         note.dataset.busy = '1';
@@ -646,11 +650,11 @@ if (MBTB_ON_MB) (() => {
                 note.textContent = '';
                 if (!found.length) { note.remove(); send(); return; }
                 passed.add(form); // the next press sends it
-                note.style.color = '#c00';
+                note.style.fontWeight = 'bold'; // the theme's text colour: red is unreadable on dark
                 // Short plain links beside the button, not a row of boxes.
                 note.append('Already pending: ', ...found.flatMap((id, at) => [at ? ', ' : '',
                     mbtbEl('a', { href: `/edit/${id}`, target: '_blank',
-                        style: 'display:inline;padding:0;margin:0;border:0;background:none;box-shadow:none;font-weight:normal' }, `#${id}`)]),
+                        style: 'float:none;display:inline;padding:0;margin:0;border:0;background:none;box-shadow:none;font:inherit' }, `#${id}`)]),
                     ' · press again to send anyway');
             });
     }, true);

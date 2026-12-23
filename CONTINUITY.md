@@ -633,3 +633,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.285 (Under construction ⚠️): releases opened from the mixed-letters scan no longer jump to the Tracklist tab; they stay on Release information, where "Fix mixed letters" fixes all fields. Syntax check only; NOT RUN in the real release editor.
 
 - 1.0.286 (Under construction ⚠️): merge edit notes say "Merging into oldest [MBID] (ids)." again when the target is the oldest, as jesus2099's helper did. Note text tested in Node; NOT RUN on the real merge page.
+- 1.0.287 (Under construction ⚠️): the "Already pending … press again" text on edit and merge forms sits after Cancel in one piece (the edit number no longer splits off) and uses the theme's text colour. Layout checked with MusicBrainz CSS on a test form; NOT RUN on the real merge page.
