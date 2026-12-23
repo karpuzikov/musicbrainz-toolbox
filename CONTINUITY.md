@@ -629,3 +629,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.283 (Under construction ⚠️): mixed-letter checks cover more fields. Release editor button: disambiguation, annotation, medium titles (with keep links). Artist/recording scan: release artist credit, release disambiguation, medium titles. Release page sidebar link: also artist credits, disambiguation, medium titles. Scan helpers checked in Node; NOT RUN on real pages. Still not checked: recording disambiguations in the artist scan and editor, label names.
 
 - 1.0.284 (Under construction ⚠️): "Fix mixed letters (N)" is also in the "Release information" heading (it was only on the Tracklist tab). Opening from the scan (?mbtb-mixed=1) now keeps clicking the Tracklist tab until it stays open, unless the user clicks or types first; why it stayed on Release information is not confirmed. Syntax check only; NOT RUN in the real release editor.
+
+- 1.0.285 (Under construction ⚠️): releases opened from the mixed-letters scan no longer jump to the Tracklist tab; they stay on Release information, where "Fix mixed letters" fixes all fields. Syntax check only; NOT RUN in the real release editor.

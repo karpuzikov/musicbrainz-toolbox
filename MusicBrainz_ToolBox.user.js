@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.284
+// @version      1.0.285
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26967,28 +26967,9 @@ const mbtbMixed = (() => {
         { childList: true, characterData: true, subtree: true });
     sync();
 
-    // Sent here to check a release: open the tracklist, change nothing.
-    if (EDITOR && new URLSearchParams(location.search).has('mbtb-mixed')) {
-        // Clicked until the tracklist stays open: an early click can be lost.
-        // The first click or key of the user's own ends it.
-        let tries = 60;
-        let open = 0;
-        const stop = event => { if (!event || event.isTrusted) { clearInterval(timer); tries = 0; } };
-        const timer = setInterval(() => {
-            const tab = document.querySelector('#release-editor a[href="#tracklist"]');
-            const ready = tab && view.MB?.releaseEditor?.rootField?.release?.()?.mediums?.().length;
-            if (ready) {
-                if (document.querySelector('#release-editor #tracklist')?.offsetParent) open++;
-                else { open = 0; tab.click(); }
-            }
-            if (open >= 3 || --tries <= 0) stop();
-        }, 500);
-        document.addEventListener('pointerdown', stop, { once: true, capture: true });
-        document.addEventListener('keydown', stop, { once: true, capture: true });
-    }
     if (EDITOR || FORM || !mbtbLoggedIn()) return;
 
-    const editorUrl = gid => `/release/${gid}/edit?mbtb-mixed=1`;
+    const editorUrl = gid => `/release/${gid}/edit`;
     const warn = error => console.warn('[MusicBrainz ToolBox] mixed letters', error);
     if (MBTB_RELEASE_ID) {
         (async () => {
