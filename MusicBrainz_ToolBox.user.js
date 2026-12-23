@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.285
+// @version      1.0.286
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28554,7 +28554,12 @@ const mbtbTicks = (() => {
             }
             // The note says only why they are the same thing: what they share.
             const basis = mergeBasis();
-            if (basis) note.value = mbtbNote(note.value, basis, MBTB_SCRIPT_URL);
+            // As jesus2099's helper did: say so when merging into the oldest.
+            const [first, ...rest] = rows.map(entry => Number(entry.radio.value)).sort((a, b) => a - b);
+            const into = Number(target?.radio.value) === first ? `Merging into oldest [MBID] ('''${first.toLocaleString('en')}''' ← ` +
+                `${rest.map(id => id.toLocaleString('en')).join(' + ')}).` : '';
+            note.value = note.value.replace(/^Merging into oldest \[MBID\].*(?:\r?\n)?/gm, '').trim();
+            for (const why of [basis, into]) if (why) note.value = mbtbNote(note.value, why, MBTB_SCRIPT_URL);
         });
         if (SHARED) {
             loading = (async () => {
