@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.281
+// @version      1.0.282
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26788,15 +26788,17 @@ const mbtbMixed = (() => {
             return recording && !track.updateRecordingTitle() && fixable(recording.gid && `recording/${recording.gid}`, recording.name)
                 && mbtbMixed.fix(recording.name) === mbtbMixed.fix(track.name());
         });
-    // Tracks whose artist credit has a mixed-letter name: { track, names }.
-    // Only the name the track is credited with changes; a linked artist stays.
-    const artistFixes = () => (view.MB?.releaseEditor?.rootField?.release?.()?.mediums?.() || [])
-        .flatMap(medium => medium.tracks())
-        .map(track => ({ track, names: track.artistCredit?.()?.names }))
-        .filter(({ names }) => Array.isArray(names) && names.some(part => wrong(part.name || '')));
+    // The release and tracks whose artist credit has a mixed-letter name:
+    // { owner, names }. Only the credited name changes; a linked artist stays.
+    const artistFixes = () => {
+        const release = view.MB?.releaseEditor?.rootField?.release?.();
+        const owners = release ? [release, ...(release.mediums?.() || []).flatMap(medium => medium.tracks())] : [];
+        return owners.map(owner => ({ owner, names: owner.artistCredit?.()?.names }))
+            .filter(({ names }) => Array.isArray(names) && names.some(part => wrong(part.name || '')));
+    };
     function fixArtists(fixes) {
-        for (const { track, names } of fixes) {
-            track.artistCredit({ ...track.artistCredit(), names: names.map(part => ({ ...part, name: mbtbMixed.fix(part.name || '') })) });
+        for (const { owner, names } of fixes) {
+            owner.artistCredit({ ...owner.artistCredit(), names: names.map(part => ({ ...part, name: mbtbMixed.fix(part.name || '') })) });
         }
     }
     function fixRelease(button) {
