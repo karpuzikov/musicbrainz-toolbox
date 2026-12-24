@@ -634,3 +634,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 - 1.0.286 (Under construction ⚠️): merge edit notes say "Merging into oldest [MBID] (ids)." again when the target is the oldest, as jesus2099's helper did. Note text tested in Node; NOT RUN on the real merge page.
 - 1.0.287 (Under construction ⚠️): the "Already pending … press again" text on edit and merge forms sits after Cancel in one piece (the edit number no longer splits off) and uses the theme's text colour. Layout checked with MusicBrainz CSS on a test form; NOT RUN on the real merge page.
+- 1.0.288 (Under construction ⚠️): Find duplicates never pairs a video with audio, including recordings whose open edit sets them as video; the status says how many were left out. Filter run in Node on real recordings with the open-edits page stubbed; NOT RUN logged in.
