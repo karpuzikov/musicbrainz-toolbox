@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.288
+// @version      1.0.289
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27253,9 +27253,10 @@ const mbtbMixed = (() => {
         // A video is never merged with audio, also while the edit making it a
         // video is still open. MusicBrainz says which recordings have open edits.
         const paired = [...new Set([...pairs.keys()].flatMap(key => key.split(':').map(Number)))];
-        for (let n = 0; n < paired.length; n += 50) {
-            progress(`open edits ${Math.min(n + 50, paired.length)}/${paired.length}`);
-            const part = paired.slice(n, n + 50).map(at => recordings[at]);
+        // 25 at a time: MusicBrainz silently answers no more than that.
+        for (let n = 0; n < paired.length; n += 25) {
+            progress(`open edits ${Math.min(n + 25, paired.length)}/${paired.length}`);
+            const part = paired.slice(n, n + 25).map(at => recordings[at]);
             const response = await mbtbAnswer(`/ws/js/entities/recording/${part.map(recording => recording.id).join('+')}`);
             const entities = response.ok ? Object.values((await response.json()).results || {}) : [];
             for (const entity of entities) {
