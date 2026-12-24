@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.287
+// @version      1.0.288
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -525,7 +525,9 @@ async function mbtbOpenEdits(entity) {
             const id = block.querySelector('h2 a[href*="/edit/"]')?.getAttribute('href').match(/\d+/)?.[0];
             if (!id || !details) continue;
             const links = [...details.querySelectorAll('a[href]')].map(a => a.getAttribute('href'));
-            edits.push({ id, kind: block.querySelector('.edit-header')?.className || '', links,
+            const video = [...details.querySelectorAll('tr')].some(row => row.querySelector(':scope > th')?.textContent.trim() === 'Video:'
+                && row.querySelector(':scope > td.new')?.textContent.trim() === 'Yes');
+            edits.push({ id, kind: block.querySelector('.edit-header')?.className || '', links, video,
                 text: normalizeText(`${details.textContent} ${links.join(' ')}`).toLowerCase(),
                 print: fingerprintFromRoot(details) });
         }
@@ -27202,7 +27204,7 @@ const mbtbMixed = (() => {
         progress('recordings');
         const recordings = (await all(`recording?artist=${gid}&inc=isrcs`, 'recording', progress))
             .map(recording => ({ id: recording.id, title: recording.title, comment: recording.disambiguation || '', length: recording.length || 0,
-                isrcs: recording.isrcs || [], releases: [] }));
+                video: Boolean(recording.video), isrcs: recording.isrcs || [], releases: [] }));
         const byId = new Map(recordings.map(recording => [recording.id, recording]));
         progress('releases');
         const groups = new Map(); // release id -> release group
@@ -27248,6 +27250,31 @@ const mbtbMixed = (() => {
             }
         }
 
+        // A video is never merged with audio, also while the edit making it a
+        // video is still open. MusicBrainz says which recordings have open edits.
+        const paired = [...new Set([...pairs.keys()].flatMap(key => key.split(':').map(Number)))];
+        for (let n = 0; n < paired.length; n += 50) {
+            progress(`open edits ${Math.min(n + 50, paired.length)}/${paired.length}`);
+            const part = paired.slice(n, n + 50).map(at => recordings[at]);
+            const response = await mbtbAnswer(`/ws/js/entities/recording/${part.map(recording => recording.id).join('+')}`);
+            const entities = response.ok ? Object.values((await response.json()).results || {}) : [];
+            for (const entity of entities) {
+                const recording = byId.get(entity.gid);
+                if (!recording) continue;
+                if (entity.video) recording.video = true;
+                else if (entity.editsPending && !recording.video) {
+                    recording.video = (await mbtbOpenEdits(`recording/${entity.gid}`)).some(edit => edit.video);
+                }
+            }
+        }
+        const left = new Set();
+        for (const key of [...pairs.keys()]) {
+            const [x, y] = key.split(':').map(Number);
+            if (recordings[x].video === recordings[y].video) continue;
+            left.add(recordings[x].video ? x : y);
+            pairs.delete(key);
+        }
+
         // What speaks against a merge.
         const typesOf = recording => {
             const kinds = recording.releases.map(id => groups.get(id)).filter(Boolean);
@@ -27286,10 +27313,10 @@ const mbtbMixed = (() => {
             }
             return { list, reasons: [...reasons], why };
         });
-        show(recordings, groups, prints, result);
+        show(recordings, groups, prints, result, left.size);
     }
 
-    function show(recordings, groups, prints, result) {
+    function show(recordings, groups, prints, result, videos) {
         const likely = result.filter(item => !item.why.length), unsure = result.filter(item => item.why.length);
         const typeText = recording => [...new Set(recording.releases.map(id => groups.get(id)).filter(Boolean)
             .map(g => [g['primary-type'], ...(g['secondary-types'] || [])].filter(Boolean).join(' + ') || 'no type'))].join(', ') || 'no release';
@@ -27343,10 +27370,11 @@ const mbtbMixed = (() => {
                 mbtbEl('ul', { style: 'margin:.2em 0 0 1.2em' }, ...rows),
                 item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, ...item.why.flatMap(text => [text, mbtbEl('br')])) : '');
         };
-        if (!result.length) { tool.set([null]); tool.setStatus('No duplicate recordings found', 'ok'); return; }
+        const skipped = videos ? `, ${videos} video${videos > 1 ? 's' : ''} left out` : '';
+        if (!result.length) { tool.set([null]); tool.setStatus(`No duplicate recordings found${skipped}`, 'ok'); return; }
         const part = (heading, items, from) => items.length ? mbtbEl('div', {}, mbtbEl('h3', {}, `${heading} (${items.length})`), ...items.map((item, k) => block(item, from + k + 1))) : '';
         tool.set([null, mbtbEl('div', {}, part('Likely duplicates', likely, 0), part('Matching, but something speaks against a merge', unsure, likely.length))]);
-        tool.setStatus(`${likely.length} likely, ${unsure.length} doubtful`, likely.length ? 'warn' : 'ok');
+        tool.setStatus(`${likely.length} likely, ${unsure.length} doubtful${skipped}`, likely.length ? 'warn' : 'ok');
     }
 })();
 
