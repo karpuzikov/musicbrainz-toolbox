@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.290
+// @version      1.0.291
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28848,8 +28848,9 @@ const mbtbTicks = (() => {
 
 // ---------------------------------------------------------------------------
 // Submit AcoustIDs: after "Match by AcoustID" the files' fingerprints are kept.
-// Once the release is saved, its page offers to send them to acoustid.org for
+// Once the release is saved, its page sends them to acoustid.org by itself for
 // the recordings that do not have them yet: new ones and hand-picked ones.
+// Without a user key yet, a button asks for it first.
 (() => {
     if (!MBTB_ON_MB) return;
     const gid = /^\/release\/([0-9a-f-]{36})\/?$/i.exec(location.pathname)?.[1];
@@ -28898,8 +28899,8 @@ const mbtbTicks = (() => {
             const user = GM_getValue('acoustid-user-key', '');
             field.hidden = link.hidden = Boolean(user);
             if (!user) { field.focus(); return; }
-            button.disabled = true;
-            status.textContent = 'Submitting…';
+            button.hidden = true;
+            status.textContent = `Submitting ${missing.length} AcoustID${many}…`;
             const fields = { client: GM_getValue('acoustid-api-key', ''), user, format: 'json' };
             missing.forEach((item, i) => {
                 fields[`duration.${i}`] = item.duration;
@@ -28913,7 +28914,7 @@ const mbtbTicks = (() => {
                 status.textContent = `${missing.length} AcoustID${many} submitted.`;
             } catch (error) {
                 if (error.badUser) GM_setValue('acoustid-user-key', '');
-                button.disabled = false;
+                button.hidden = false;
                 status.textContent = error.message;
             }
         }
@@ -28927,6 +28928,7 @@ const mbtbTicks = (() => {
         };
         attach();
         new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
+        if (GM_getValue('acoustid-user-key', '')) submit();
     }
 
     (async () => {
