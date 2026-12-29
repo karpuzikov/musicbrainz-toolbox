@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.292
+// @version      1.0.293
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -3953,6 +3953,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }));
         }
     
+        // What the editor shows of a credit: the artists, their credited names
+        // and the join phrases.
+        function shownCredit(artistCredit) {
+            return JSON.stringify((unwrap(artistCredit)?.names || []).map(credit => [
+                unwrap(unwrap(credit.artist)?.gid) || '', unwrap(credit.name) || '',
+                unwrap(credit.joinPhrase ?? credit.join_phrase ?? '') || '']));
+        }
+    
         function hasCompleteRecordingArtistCredit(track, recording) {
             const artistCredit = recording?.artistCredit;
             if (!artistCredit) return false;
@@ -4144,9 +4152,12 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                             continue;
                         }
     
+                        // Imported tracks know the artist by MBID only: filling in
+                        // the rest is not a copy the user can see.
+                        const shown = shownCredit(track.artistCredit) !== shownCredit(sourceCredit);
                         const linkedCredit = await cloneLinkedArtistCredit(sourceCredit);
                         track.artistCredit(linkedCredit);
-                        changed++;
+                        if (shown) changed++; else unchanged++;
                     }
                 }
     
