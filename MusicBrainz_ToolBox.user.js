@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.293
+// @version      1.0.294
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27277,34 +27277,45 @@ const mbtbMixed = (() => {
             const found = [];
             const a = typesOf(left), b = typesOf(right);
             a.forEach((entry, at) => {
-                if ((entry.all && b[at].none) || (entry.none && b[at].all)) {
-                    found.push(`${entry.type} release group: ${entry.all ? 'only the first' : 'only the second'}`);
-                }
+                if ((entry.all && b[at].none) || (entry.none && b[at].all)) found.push(`${entry.type} release group`);
             });
             const x = wordsOf(`${left.title} ${left.comment}`), y = wordsOf(`${right.title} ${right.comment}`);
             const differ = [...x].filter(word => !y.has(word)).concat([...y].filter(word => !x.has(word)));
-            if (differ.length) found.push(`title or disambiguation: ${[...new Set(differ)].join(', ')}`);
+            found.push(...differ);
             // "X (A mix)" and "X (B mix)" share words but are not the same.
-            else if (titleKey(left.title) !== titleKey(right.title) && /[([]/.test(left.title + right.title)) found.push('the brackets in the titles differ');
+            if (!differ.length && titleKey(left.title) !== titleKey(right.title) && /[([]/.test(left.title + right.title)) found.push('brackets in the title');
             return found;
         };
 
-        // Groups of connected recordings.
+        // A group holds only recordings with nothing against any two of them:
+        // joining everything that matches chains all versions of a song into
+        // one. Matches by AcoustID or ISRC go first.
+        const links = [...pairs].map(([key, reasons]) => {
+            const [x, y] = key.split(':').map(Number);
+            return { x, y, reasons, strong: reasons.has('AcoustID') || reasons.has('ISRC'), bad: conflicts(recordings[x], recordings[y]) };
+        }).sort((a, b) => b.strong - a.strong || b.reasons.size - a.reasons.size);
+        const clusterOf = recordings.map((_, at) => [at]);
+        for (const { x, y, bad } of links) {
+            const a = clusterOf[x], b = clusterOf[y];
+            if (a === b || bad.length || a.some(i => b.some(j => conflicts(recordings[i], recordings[j]).length))) continue;
+            a.push(...b);
+            for (const at of b) clusterOf[at] = a;
+        }
+        const result = [...new Set(clusterOf)].filter(list => list.length > 1).map(list => ({ list, why: [],
+            reasons: [...new Set(links.filter(link => clusterOf[link.x] === clusterOf[link.y] && clusterOf[link.x] === list)
+                .flatMap(link => [...link.reasons]))] }));
+        // The same audio or ISRC although something speaks against a merge is
+        // worth a look; a mere title between two versions is not.
         const parent = recordings.map((_, at) => at);
         const find = at => { while (parent[at] !== at) { parent[at] = parent[parent[at]]; at = parent[at]; } return at; };
-        for (const key of pairs.keys()) { const [x, y] = key.split(':').map(Number); parent[find(x)] = find(y); }
-        const clusters = new Map();
-        recordings.forEach((_, at) => { const root = find(at); if (!clusters.has(root)) clusters.set(root, []); clusters.get(root).push(at); });
-        const result = [...clusters.values()].filter(list => list.length > 1).map(list => {
-            const reasons = new Set(), why = [];
-            for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
-                const found = pairs.get(`${Math.min(list[a], list[b])}:${Math.max(list[a], list[b])}`);
-                found?.forEach(reason => reasons.add(reason));
-                const bad = conflicts(recordings[list[a]], recordings[list[b]]);
-                if (bad.length) why.push(`#${a + 1} / #${b + 1}: ${bad.join('; ')}`);
-            }
-            return { list, reasons: [...reasons], why };
-        });
+        const doubtful = links.filter(link => link.strong && link.bad.length);
+        for (const { x, y } of doubtful) parent[find(x)] = find(y);
+        for (const root of new Set(doubtful.map(link => find(link.x)))) {
+            const own = doubtful.filter(link => find(link.x) === root);
+            result.push({ list: [...new Set(own.flatMap(link => [link.x, link.y]))].sort((a, b) => a - b),
+                reasons: [...new Set(own.flatMap(link => [...link.reasons]))],
+                why: [...new Set(own.flatMap(link => link.bad))] });
+        }
         show(recordings, groups, prints, result, left.size);
     }
 
@@ -27360,7 +27371,7 @@ const mbtbMixed = (() => {
                 mbtbEl('strong', {}, `Group ${n} `), mbtbEl('span', { className: 'comment' }, `matched by ${item.reasons.join(', ')}`), ' ',
                 mbtbFormButton('Queue merge', 'Open the merge page for these recordings in a new tab (replaces the merge queue)', event => queue(ids, event.currentTarget)),
                 mbtbEl('ul', { style: 'margin:.2em 0 0 1.2em' }, ...rows),
-                item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, ...item.why.flatMap(text => [text, mbtbEl('br')])) : '');
+                item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, `Differ in: ${item.why.join(', ')}`) : '');
         };
         const skipped = videos ? `, ${videos} video${videos > 1 ? 's' : ''} left out` : '';
         if (!result.length) { tool.set([null]); tool.setStatus(`No duplicate recordings found${skipped}`, 'ok'); return; }
