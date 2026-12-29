@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.294
+// @version      1.0.295
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9116,6 +9116,13 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const plain = { names: [{ artist: { entityType: 'artist', name, gid: '', id: null }, name, joinPhrase: '' }] };
             return plain;
         };
+        function linkRecording(track, recording) {
+            const entity = recordingEntityFromWs(recording);
+            track.recording(entity);
+            if (typeof track.hasNewRecording === 'function') track.hasNewRecording(false);
+            keepRecordingAssociationLocked(track, entity);
+            return entity;
+        }
         // entries: { recording (a ws recording or null), tags ({ title, artist } or null), seconds }
         async function fillTracks(medium, entries, note) {
             const dialog = PAGE_WINDOW.MB.releaseEditor.trackParserDialog;
@@ -9151,9 +9158,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         track.name(recording.title);
                         if (entity.artistCredit?.names?.length) track.artistCredit(entity.artistCredit);
                         else if (tags?.artist) track.artistCredit(nameCredit(tags.artist));
-                        track.recording(entity);
-                        if (typeof track.hasNewRecording === 'function') track.hasNewRecording(false);
-                        keepRecordingAssociationLocked(track, entity);
+                        linkRecording(track, recording);
                         linked++;
                     } catch (error) { console.warn('[MusicBrainz ToolBox] could not link', error); }
                 } else if (tags?.title || tags?.artist) {
@@ -9180,8 +9185,29 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 try {
                     const answer = await mbtbWs(`isrc/${code}?inc=artist-credits`);
                     recording = (answer.recordings || []).filter(r => !r.video)[0] || null;
-                } catch { /* no recording has it */ }
+                } catch (error) {
+                    // Only "no such ISRC" means not found.
+                    if (!/^MusicBrainz (400|404)/.test(error.message)) throw error;
+                }
                 entries.push({ recording, tags: null, seconds: 0 });
+            }
+            if (!entries.some(entry => entry.recording)) { say(`0 of ${codes.length} found, nothing changed`); return; }
+            const tracks = medium.tracks();
+            // A written tracklist keeps its titles, artists and lengths: only the recordings change.
+            if (tracks.length === codes.length && tracks.some(track => String(track.name() || '').trim())) {
+                let linked = 0;
+                for (const [i, track] of tracks.entries()) {
+                    if (!entries[i].recording) continue;
+                    try { linkRecording(track, entries[i].recording); linked++; }
+                    catch (error) { console.warn('[MusicBrainz ToolBox] could not link', error); }
+                }
+                if (linked) {
+                    needsAttribution = true;
+                    attribution = 'Linked the tracks to existing recordings found by ISRC, using Recording Matcher.';
+                    appendNoteIfPossible();
+                }
+                say(`Done: ${linked} of ${codes.length} linked`);
+                return;
             }
             const result = await fillTracks(medium, entries,
                 'Filled the tracklist from existing recordings found by ISRC, using Recording Matcher.');
@@ -9216,7 +9242,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }
             const codes = (box.dataset.codes || box.value.toUpperCase().replace(/-/g, '')).match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || [];
             if (!codes.length) { box.remove(); return; }
-            if (medium.tracks().some(track => String(track.name() || '').trim()) && !button.dataset.armed) {
+            if (medium.tracks().length !== codes.length && medium.tracks().some(track => String(track.name() || '').trim()) && !button.dataset.armed) {
                 button.dataset.armed = '1';
                 say('Replaces the tracks. Press again.');
                 setTimeout(() => { delete button.dataset.armed; say(''); }, 4000);
@@ -9453,7 +9479,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 };
                 const button = plain('Fill from files', 'AcoustID finds the recordings of this medium’s audio files; they become the tracks, linked',
                     () => fillFromFiles(fieldset, holder, button), 'mbtb-ff-button');
-                const isrc = plain('Fill from ISRCs', 'The recordings with a pasted list of ISRCs become the tracks, linked',
+                const isrc = plain('Fill from ISRCs', 'Links the tracks to the recordings of a pasted list of ISRCs; an empty tracklist is filled from them',
                     () => fillFromIsrcs(fieldset, holder, isrc), 'mbtb-ff-isrc');
                 holder.append(button, ' ', isrc, mbtbEl('span', { className: 'mbtb-ff-status', role: 'status',
                     style: 'margin-left:.5em; display:inline-block; max-width:22em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle' }));
