@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.291
+// @version      1.0.292
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9291,7 +9291,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             flushPrints();
             // One image file with a CUE sheet is a rip of a CD.
             if (items.some(item => item.part) && !medium.formatID()) medium.formatID(1);
-            say(`Done: ${linked.linked} found, ${linked.tagged} from tags, ${entries.length - linked.linked - linked.tagged} blank` + (read.length < items.length ? `, ${items.length - read.length} unreadable files` : ''));
+            say(`Done: ${linked.linked} found, ${linked.tagged} from tags, ${entries.length - linked.linked - linked.tagged} blank` + (prints.length < items.length ? `, ${items.length - prints.length} unreadable files` : ''));
+            return items.length - prints.length;
         }
 
         async function fillFromFiles(fieldset, holder, button) {
@@ -9343,7 +9344,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
         // ---- The same two ways inside the "Add medium" window: extra tabs next to
         // Manual entry / Existing medium / CD stub import. They fill the new medium;
-        // the window's own "Add medium" button then adds it.
+        // the window's own "Add medium" button then adds it (pressed by itself
+        // when every file was read). Short names: five tabs must fit one row.
         function addMediumTabs() {
             const dialog = document.getElementById('add-medium-dialog');
             const $ = PAGE_WINDOW.jQuery;
@@ -9362,13 +9364,13 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const keyBox = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: 'AcoustID API key', style: 'display:none',
                 title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' });
             const choose = mbtbEl('button', { type: 'button' }, 'Choose files');
-            panel('add-medium-files', 'From files',
+            panel('add-medium-files', 'Files',
                 mbtbEl('p', {}, 'Pick a folder of audio files (or an image with a CUE sheet): AcoustID finds their recordings, which become the tracks, linked.'),
                 mbtbEl('p', {}, choose, ' ', keyBox), filesStatus);
             const codesBox = mbtbEl('textarea', { rows: 8, style: 'width:100%', placeholder: 'One ISRC per line, in track order' });
             const lookup = mbtbEl('button', { type: 'button' }, 'Find recordings');
             const isrcStatus = statusLine();
-            panel('add-medium-isrcs', 'From ISRCs',
+            panel('add-medium-isrcs', 'ISRCs',
                 mbtbEl('p', {}, 'Paste the ISRCs in track order: the recordings that have them become the tracks, linked.'),
                 codesBox, mbtbEl('p', {}, lookup), isrcStatus);
 
@@ -9397,7 +9399,13 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 let files;
                 try { files = await pickAudioFiles(); } catch (error) { filesStatus.textContent = `Folder not opened: ${error.message}`; return; }
                 if (!files) return;
-                await guard(choose, filesStatus, () => matchAudio(target(), files, key, say(filesStatus)));
+                const medium = target();
+                let complete = false;
+                await guard(choose, filesStatus, async () => { complete = !await matchAudio(medium, files, key, say(filesStatus)); });
+                // Not when a file was unreadable (the window says so) or the window moved on.
+                if (complete && target() === medium && $(dialog).dialog('isOpen')) {
+                    dialog.querySelector('[data-click="addMedium"]')?.click();
+                }
             });
             keyBox.addEventListener('keydown', event => {
                 if (event.key === 'Enter' && keyBox.value.trim()) {
