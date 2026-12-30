@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.302
+// @version      1.0.303
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27667,18 +27667,18 @@ const mbtbTicks = (() => {
     isrcTool.set(['Paste ISRCs:', field], ['', submit]);
     const style = document.createElement('style');
     style.textContent = `
-        .mbtb-isrc-new { margin-left: .5em; font: bold 11px monospace; color: #080; }
-        td.mbtb-isrc .mbtb-isrc-new { display: block; margin: 0; }
-        .mbtb-isrc-new.mbtb-bad { color: #c00; }
-        .mbtb-isrc-new.mbtb-old { color: inherit; opacity: .5; font-weight: normal; }`;
+        input.mbtb-isrc-new { width: 15ch; margin-left: .5em; padding: 0 2px; font: 11px monospace; color: inherit;
+            background: transparent; border: 1px solid #999; border-radius: 2px; }
+        td.mbtb-isrc input.mbtb-isrc-new { display: block; margin: 0; }
+        input.mbtb-isrc-new.mbtb-new { border-color: #2a2; border-width: 2px; }
+        input.mbtb-isrc-new.mbtb-bad { border-color: #e53935; border-width: 2px; }
+        input.mbtb-isrc-new.mbtb-old { opacity: .5; }`;
     document.head.append(style);
 
     let tracks = null; // flat list: { medium, position, title, gid, isrcs }
     const load = async () => {
         if (tracks) return tracks;
-        const response = await fetch(`/ws/2/release/${release}?inc=recordings+isrcs&fmt=json`);
-        if (!response.ok) throw new Error(`MusicBrainz HTTP ${response.status}`);
-        const data = await response.json();
+        const data = await mbtbWs(`release/${release}?inc=recordings+isrcs`);
         tracks = [];
         (data.media || []).forEach((medium, mi) => (medium.tracks || []).forEach((track, ti) => {
             if (!track.recording) return;
@@ -27721,7 +27721,8 @@ const mbtbTicks = (() => {
 
     let values = []; // one per track, '' = nothing to add
     let prefill = []; // from the address or Deezer
-    const marks = new Map(); // track index -> its text in the tracklist
+    const typed = new Map(); // track index -> what was typed in its own field
+    const marks = new Map(); // track index -> its field in the tracklist
     let stop = null;
     let plan = [];
     let busy = false;
@@ -27733,6 +27734,8 @@ const mbtbTicks = (() => {
         const targets = tracks.map((track, i) => i).filter(i => !ticked.size || ticked.has(tracks[i].gid));
         values = tracks.map(() => '');
         targets.forEach((i, n) => { values[i] = (pasted.length ? pasted[n] : prefill[i]) || ''; });
+        // A track's own field wins over the paste.
+        typed.forEach((isrc, i) => { values[i] = isrc; });
         refresh(Math.max(0, pasted.length - targets.length));
     }
 
@@ -27746,20 +27749,23 @@ const mbtbTicks = (() => {
             const mark = marks.get(i);
             const there = Boolean(isrc) && track.isrcs.includes(isrc);
             const repeated = Boolean(isrc) && byIsrc.get(isrc) > 1;
+            const wrong = Boolean(isrc) && !new RegExp(`^${ISRC_RE.source}$`).test(isrc);
             if (mark) {
-                mark.textContent = isrc;
+                if (mark !== document.activeElement) mark.value = isrc;
                 mark.classList.toggle('mbtb-old', there);
-                mark.classList.toggle('mbtb-bad', repeated);
-                mark.title = there ? 'Already there' : repeated ? 'Used on more than one track' : 'New';
+                mark.classList.toggle('mbtb-new', Boolean(isrc) && !there && !wrong && !repeated);
+                mark.classList.toggle('mbtb-bad', wrong || repeated);
+                mark.title = there ? 'Already there' : wrong ? 'Not an ISRC' : repeated ? 'Used on more than one track'
+                    : isrc ? 'New' : 'This track\u2019s ISRC';
             }
-            if (!isrc) return;
+            if (!isrc || wrong) return;
             if (there) { already++; return; }
             const entry = perRecording.get(track.gid) || { title: track.title, isrcs: [] };
             if (!entry.isrcs.includes(isrc)) entry.isrcs.push(isrc);
             perRecording.set(track.gid, entry);
         });
         plan = [...perRecording];
-        isrcTool.setStatus([plan.length && 'green = not sent yet', already && `${already} already there`,
+        isrcTool.setStatus([plan.length && 'green box = not sent yet', already && `${already} already there`,
             spare && `${spare} too many`].filter(Boolean).join(', '));
         mbtbWord(submit, plan.length ? `Submit ${plan.length} ISRC${plan.length > 1 ? 's' : ''}` : 'Submit');
         submit.disabled = !plan.length;
@@ -27777,8 +27783,14 @@ const mbtbTicks = (() => {
         stop = mbtbEachTrackRow(({ row, recording, link }) => {
             const at = tracks.findIndex((track, i) => track.gid === recording && !marks.get(i)?.isConnected);
             if (at < 0) return;
-            const mark = mbtbEl('span', { className: 'mbtb-isrc-new' });
-            mark.textContent = values[at] || '';
+            const mark = mbtbEl('input', { type: 'text', className: 'mbtb-isrc-new', placeholder: 'ISRC',
+                maxLength: 20, spellcheck: false, value: values[at] || '' });
+            mark.setAttribute('aria-label', `ISRC of ${tracks[at].title}`);
+            mark.addEventListener('input', () => {
+                const isrc = clean(mark.value);
+                if (isrc) typed.set(at, isrc); else typed.delete(at);
+                assign();
+            });
             marks.set(at, mark);
             const cell = row.querySelector(':scope > td.mbtb-isrc');
             if (cell) cell.append(mark);
