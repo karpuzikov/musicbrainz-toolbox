@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.318
+// @version      1.0.319
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27213,6 +27213,131 @@ const mbtbMixed = (() => {
 })();
 
 // ---------------------------------------------------------------------------
+// AcoustID fingerprints compared the way acoustid.org's own Compare does it.
+// Used by "Find duplicates", the recording merge note and the Fingerprints page.
+const mbtbPrints = (() => {
+    const FRAMES_MAX_OFFSET = 80; // about 10 s either way
+    const CACHE_KEY = 'acoustid-fingerprints';
+    const CACHE_DAYS = 7;
+    // acoustid.org pages, retried every second until they answer.
+    function getText(url) {
+        return new Promise(resolve => {
+            const attempt = () => GM_xmlhttpRequest({ method: 'GET', url, timeout: 30000,
+                onload: response => (response.status === 200 ? resolve(response.responseText)
+                    : response.status === 404 ? resolve('') : setTimeout(attempt, 1000)),
+                onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+            attempt();
+        });
+    }
+    const pack = data => btoa(String.fromCharCode(...new Uint8Array(Int32Array.from(data).buffer)));
+    const unpack = text => Array.from(new Int32Array(Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer));
+    function cacheGet(track) {
+        const entry = GM_getValue(CACHE_KEY, {})[track];
+        return entry && Date.now() - entry.t < CACHE_DAYS * 864e5 ? entry : null;
+    }
+    function cachePut(track, entry) {
+        const all = GM_getValue(CACHE_KEY, {});
+        all[track] = { ...entry, t: Date.now() };
+        const ids = Object.keys(all);
+        if (ids.length > 300) ids.sort((a, b) => all[a].t - all[b].t).slice(0, ids.length - 300).forEach(id => delete all[id]);
+        GM_setValue(CACHE_KEY, all);
+    }
+    // { fingerprint, length, sources, fingerprints, data } for an AcoustID track.
+    async function trackInfo(track) {
+        const cached = cacheGet(track);
+        if (cached) return { ...cached, data: cached.d ? unpack(cached.d) : [] };
+        const html = await getText(`https://acoustid.org/track/${track}`);
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const rows = [...doc.querySelectorAll('#fingerprints > tr')].map(row => {
+            const cells = [...row.querySelectorAll('td')].map(td => td.textContent.trim());
+            return { id: row.querySelector('a[href^="/fingerprint/"]')?.getAttribute('href').split('/').pop(),
+                length: cells[cells.length - 2] || '', sources: Number(cells[cells.length - 1]?.replace(/\D/g, '')) || 0 };
+        }).filter(row => row.id);
+        const best = rows.sort((a, b) => b.sources - a.sources)[0];
+        const totalSources = rows.reduce((sum, row) => sum + row.sources, 0);
+        let data = [];
+        if (best) {
+            const fp = await getText(`https://acoustid.org/fingerprint/${best.id}`);
+            const raw = new DOMParser().parseFromString(fp, 'text/html').querySelector('[data-fp]')?.getAttribute('data-fp');
+            try { data = JSON.parse(raw || '[]'); } catch { data = []; }
+        }
+        const info = { fingerprint: best?.id || '', length: best?.length || '', sources: totalSources,
+            fingerprints: rows.length };
+        cachePut(track, { ...info, d: data.length ? pack(data) : '' });
+        return { ...info, data };
+    }
+
+    const popcount = x => {
+        x -= (x >>> 1) & 0x55555555;
+        x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+        return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+    };
+    // acoustid.org's score: 1 - 2 × bit error rate at the best offset (≥ half overlap).
+    function similarity(a, b) {
+        if (!a.length || !b.length) return null;
+        const minOverlap = Math.min(a.length, b.length) * 0.5;
+        let best = 0;
+        for (let offset = -FRAMES_MAX_OFFSET; offset <= FRAMES_MAX_OFFSET; offset++) {
+            const start = Math.max(0, offset), end = Math.min(a.length, b.length + offset);
+            const n = end - start;
+            if (n <= 0 || n < minOverlap) continue;
+            let errors = 0;
+            for (let i = start; i < end; i++) errors += popcount(a[i] ^ b[i - offset]);
+            best = Math.max(best, 1 - 2 * errors / (32 * n));
+        }
+        return best;
+    }
+    // AcoustIDs of each recording.
+    async function tracksOf(ids, progress) {
+        const cache = mbtbRecCache.all();
+        const result = new Map();
+        const need = [];
+        for (const id of ids) {
+            if (mbtbRecCache.fresh(cache[id], 'a') && cache[id].a?.length) result.set(id, cache[id].a); else need.push(id);
+        }
+        for (let n = 0; n < need.length; n += 50) {
+            progress(`AcoustIDs ${Math.min(n + 50, need.length)}/${need.length}`);
+            const query = need.slice(n, n + 50).map(id => `mbid=${id}`).join('&');
+            let data = null;
+            while (!data) {
+                try {
+                    const response = await fetch(`https://api.acoustid.org/v2/track/list_by_mbid?format=json&batch=1&${query}`, { signal: AbortSignal.timeout(30000) });
+                    if (response.ok) { const body = await response.json(); if (body.status === 'ok') data = body.mbids || []; }
+                } catch { /* retried */ }
+                if (!data) await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            const updates = {};
+            for (const entry of data) updates[entry.mbid] = (entry.tracks || []).map(track => track.id);
+            for (const id of need.slice(n, n + 50)) if (!updates[id]) updates[id] = [];
+            mbtbRecCache.put(updates, 'a');
+            for (const [id, values] of Object.entries(updates)) result.set(id, values);
+            await new Promise(resolve => setTimeout(resolve, 400));
+        }
+        return result;
+    }
+    // Two recordings' AcoustIDs: one they share, or else how alike their
+    // closest fingerprints are.
+    async function between(a, b) {
+        const same = a.find(id => b.includes(id));
+        if (same) return { shared: same };
+        let best = null;
+        for (const x of a) {
+            const left = await trackInfo(x);
+            for (const y of b) {
+                const right = await trackInfo(y);
+                const score = similarity(left.data, right.data);
+                if (score !== null && (!best || score > best.score)) {
+                    best = { score, percent: Math.round(score * 100),
+                        url: `https://acoustid.org/fingerprint/${left.fingerprint}/compare/${right.fingerprint}` };
+                }
+            }
+        }
+        return best;
+    }
+    return { trackInfo, similarity, tracksOf, between };
+})();
+
+// ---------------------------------------------------------------------------
 // Duplicate recordings: on an artist's recordings page, "Find duplicates" looks
 // for recordings with the same title, a shared AcoustID or a shared ISRC and a
 // length within 7 seconds (of every other one in the group). DJ-mix recordings
@@ -27250,34 +27375,6 @@ const mbtbMixed = (() => {
         }
         return found;
     }
-    async function acoustids(ids, progress) {
-        const cache = mbtbRecCache.all();
-        const result = new Map();
-        const need = [];
-        for (const id of ids) {
-            if (mbtbRecCache.fresh(cache[id], 'a') && cache[id].a?.length) result.set(id, cache[id].a); else need.push(id);
-        }
-        for (let n = 0; n < need.length; n += 50) {
-            progress(`AcoustIDs ${Math.min(n + 50, need.length)}/${need.length}`);
-            const query = need.slice(n, n + 50).map(id => `mbid=${id}`).join('&');
-            let data = null;
-            while (!data) {
-                try {
-                    const response = await fetch(`https://api.acoustid.org/v2/track/list_by_mbid?format=json&batch=1&${query}`, { signal: AbortSignal.timeout(30000) });
-                    if (response.ok) { const body = await response.json(); if (body.status === 'ok') data = body.mbids || []; }
-                } catch { /* retried */ }
-                if (!data) await new Promise(resolve => setTimeout(resolve, 1000));
-            }
-            const updates = {};
-            for (const entry of data) updates[entry.mbid] = (entry.tracks || []).map(track => track.id);
-            for (const id of need.slice(n, n + 50)) if (!updates[id]) updates[id] = [];
-            mbtbRecCache.put(updates, 'a');
-            for (const [id, values] of Object.entries(updates)) result.set(id, values);
-            await new Promise(resolve => setTimeout(resolve, 400));
-        }
-        return result;
-    }
-
     // Same song, whatever the case, accents, punctuation or look-alike letters.
     const titleKey = title => mbtbMixed.fix(String(title || '')).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
         .replace(/&/g, 'and').replace(/[^\p{L}\p{N}]+/gu, '');
@@ -27311,7 +27408,7 @@ const mbtbMixed = (() => {
             recording.mix = /\bdj.?mix\b/i.test(recording.comment)
                 || (kinds.length > 0 && kinds.every(group => (group['secondary-types'] || []).includes('DJ-mix')));
         }
-        const prints = await acoustids(recordings.map(recording => recording.id), text => tool.setStatus(`Reading ${text}...`));
+        const prints = await mbtbPrints.tracksOf(recordings.map(recording => recording.id), text => tool.setStatus(`Reading ${text}...`));
         tool.setStatus('Comparing...');
 
         // Candidate pairs: same title, same AcoustID or same ISRC; length within 7 s.
@@ -27465,15 +27562,19 @@ const mbtbMixed = (() => {
                 button.textContent = label;
             }
         };
+        // Filled in after the list is up: each recording against #1 of its group.
+        const alike = [];
         const block = (item, n) => {
             const ids = item.list.map(at => recordings[at].id);
             const rows = item.list.map((at, k) => {
                 const recording = recordings[at];
+                const match = mbtbEl('span', {});
+                if (k) alike.push([prints.get(ids[0]) || [], prints.get(recording.id) || [], match]);
                 return mbtbEl('li', {}, `#${k + 1} `, mbtbEl('a', { href: `/recording/${recording.id}` }, recording.title),
                     recording.comment ? mbtbEl('span', { className: 'comment' }, ` (${recording.comment})`) : '',
                     ` · ${clock(recording.length)} · ${typeText(recording)}`,
                     recording.isrcs.length ? ` · ${recording.isrcs.join(' ')}` : '',
-                    (prints.get(recording.id) || []).length ? ` · AcoustID ${prints.get(recording.id)[0].slice(0, 8)}${prints.get(recording.id).length > 1 ? ` +${prints.get(recording.id).length - 1}` : ''}` : '');
+                    (prints.get(recording.id) || []).length ? ` · AcoustID ${prints.get(recording.id)[0].slice(0, 8)}${prints.get(recording.id).length > 1 ? ` +${prints.get(recording.id).length - 1}` : ''}` : '', match);
             });
             return mbtbEl('div', { style: 'margin:.4em 0 .8em' },
                 mbtbEl('strong', {}, `Group ${n} `), mbtbEl('span', { className: 'comment' }, `matched by ${item.reasons.join(', ')}`), ' ',
@@ -27486,6 +27587,16 @@ const mbtbMixed = (() => {
         const part = (heading, items, from) => items.length ? mbtbEl('div', {}, mbtbEl('h3', {}, `${heading} (${items.length})`), ...items.map((item, k) => block(item, from + k + 1))) : '';
         tool.set([null, mbtbEl('div', {}, part('Likely duplicates', likely, 0), part('Matching, but something speaks against a merge', unsure, likely.length))]);
         tool.setStatus(`${likely.length} likely, ${unsure.length} doubtful${skipped}`, likely.length ? 'warn' : 'ok');
+        (async () => {
+            for (const [first, own, match] of alike) {
+                if (!first.length || !own.length) continue;
+                match.textContent = ' · comparing…';
+                const found = await mbtbPrints.between(first, own);
+                if (!found) match.textContent = '';
+                else if (found.shared) match.textContent = ' · same AcoustID as #1';
+                else match.replaceChildren(' · ', mbtbEl('a', { href: found.url, target: '_blank' }, `${found.percent}% like #1`));
+            }
+        })().catch(error => console.warn('[MusicBrainz ToolBox] duplicates', error));
     }
 })();
 
@@ -28826,10 +28937,45 @@ const mbtbTicks = (() => {
             return `Same ${andList(parts)}: ${links()}`;
         }
         let loading = null, waited = false; // the entities' data, for the note
+        // Recordings with different AcoustIDs: how alike their audio is.
+        let similar = null, comparing = null, hurried = false;
+        if (type === 'recording') {
+            comparing = (async () => {
+                const gids = rows.map(entry => entry.gid);
+                const prints = await mbtbPrints.tracksOf(gids, () => {});
+                const lines = [];
+                for (const other of gids.slice(1)) {
+                    const found = await mbtbPrints.between(prints.get(gids[0]) || [], prints.get(other) || []);
+                    if (found?.url) lines.push(`AcoustID fingerprints ${found.percent}% similar: ${found.url}`);
+                }
+                similar = lines;
+            })().catch(error => { similar = []; console.warn('[MusicBrainz ToolBox] AcoustID comparison', error); });
+        }
         form.addEventListener('submit', event => {
             const note = form.querySelector('textarea[name="merge.edit_note"]');
             const target = rows.find(entry => entry.radio.checked);
             if (!note || event.submitter?.classList.contains('negative')) return;
+            // Still comparing: sent when done, or at once by a second press.
+            const button = event.submitter;
+            if (comparing && !similar && !hurried && button) {
+                event.preventDefault();
+                hurried = true;
+                const label = button.textContent;
+                const status = mbtbEl('span', { className: 'mbtb-comparing', role: 'status', style: 'margin-left:.6em' }, 'Comparing AcoustIDs…');
+                button.textContent = 'Send now';
+                // In the site's floated button row, after the last button.
+                const row = button.closest('.buttons');
+                if (row) { status.style.cssText += '; float:left; line-height:2.4'; row.append(status); }
+                else button.after(status);
+                comparing.then(() => {
+                    if (!status.isConnected) return;
+                    status.remove();
+                    button.textContent = label;
+                    form.requestSubmit(button);
+                });
+                return;
+            }
+            form.querySelector('.mbtb-comparing')?.remove();
             // Submitted before the data arrived: send once it has.
             if (loading && !waited && rows.some(entry => !entry.data)) {
                 event.preventDefault();
@@ -28844,7 +28990,7 @@ const mbtbTicks = (() => {
             const into = Number(target?.radio.value) === first ? `Merging into oldest [MBID] ('''${first.toLocaleString('en')}''' ← ` +
                 `${rest.map(id => id.toLocaleString('en')).join(' + ')}).` : '';
             note.value = note.value.replace(/^Merging into oldest \[MBID\].*(?:\r?\n)?/gm, '').trim();
-            for (const why of [basis, into]) if (why) note.value = mbtbNote(note.value, why, MBTB_SCRIPT_URL);
+            for (const why of [basis, ...(similar || []), into]) if (why) note.value = mbtbNote(note.value, why, MBTB_SCRIPT_URL);
         });
         if (SHARED) {
             loading = (async () => {
@@ -29800,11 +29946,8 @@ const mbtbTicks = (() => {
     if (!MBTB_ON_MB || !mbtbLayoutSetting('acoustid-check')) return;
     const page = location.pathname.match(/^\/recording\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/fingerprints\/?$/i);
     if (!page) return;
-    const FRAMES_MAX_OFFSET = 80; // about 10 s either way
     const SAME = 0.5;             // pairs at or above this are the same audio
     const DOUBT = 0.25;
-    const CACHE_KEY = 'acoustid-fingerprints';
-    const CACHE_DAYS = 7;
     const style = document.createElement('style');
     style.textContent = `
         .mbtb-acid-match { white-space: nowrap; }
@@ -29823,74 +29966,7 @@ const mbtbTicks = (() => {
         .acoustid-fingerprints tr.mbtb-acid-relink > td { background: rgba(58,154,58,.12); }`;
     document.head.append(style);
 
-    // acoustid.org pages, retried every second until they answer.
-    function getText(url) {
-        return new Promise(resolve => {
-            const attempt = () => GM_xmlhttpRequest({ method: 'GET', url, timeout: 30000,
-                onload: response => (response.status === 200 ? resolve(response.responseText)
-                    : response.status === 404 ? resolve('') : setTimeout(attempt, 1000)),
-                onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
-            attempt();
-        });
-    }
-    const pack = data => btoa(String.fromCharCode(...new Uint8Array(Int32Array.from(data).buffer)));
-    const unpack = text => Array.from(new Int32Array(Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer));
-    function cacheGet(track) {
-        const entry = GM_getValue(CACHE_KEY, {})[track];
-        return entry && Date.now() - entry.t < CACHE_DAYS * 864e5 ? entry : null;
-    }
-    function cachePut(track, entry) {
-        const all = GM_getValue(CACHE_KEY, {});
-        all[track] = { ...entry, t: Date.now() };
-        const ids = Object.keys(all);
-        if (ids.length > 300) ids.sort((a, b) => all[a].t - all[b].t).slice(0, ids.length - 300).forEach(id => delete all[id]);
-        GM_setValue(CACHE_KEY, all);
-    }
-    // { fingerprint, length, sources, fingerprints, data } for an AcoustID track.
-    async function trackInfo(track) {
-        const cached = cacheGet(track);
-        if (cached) return { ...cached, data: cached.d ? unpack(cached.d) : [] };
-        const html = await getText(`https://acoustid.org/track/${track}`);
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const rows = [...doc.querySelectorAll('#fingerprints > tr')].map(row => {
-            const cells = [...row.querySelectorAll('td')].map(td => td.textContent.trim());
-            return { id: row.querySelector('a[href^="/fingerprint/"]')?.getAttribute('href').split('/').pop(),
-                length: cells[cells.length - 2] || '', sources: Number(cells[cells.length - 1]?.replace(/\D/g, '')) || 0 };
-        }).filter(row => row.id);
-        const best = rows.sort((a, b) => b.sources - a.sources)[0];
-        const totalSources = rows.reduce((sum, row) => sum + row.sources, 0);
-        let data = [];
-        if (best) {
-            const fp = await getText(`https://acoustid.org/fingerprint/${best.id}`);
-            const raw = new DOMParser().parseFromString(fp, 'text/html').querySelector('[data-fp]')?.getAttribute('data-fp');
-            try { data = JSON.parse(raw || '[]'); } catch { data = []; }
-        }
-        const info = { fingerprint: best?.id || '', length: best?.length || '', sources: totalSources,
-            fingerprints: rows.length };
-        cachePut(track, { ...info, d: data.length ? pack(data) : '' });
-        return { ...info, data };
-    }
-
-    const popcount = x => {
-        x -= (x >>> 1) & 0x55555555;
-        x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
-        return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
-    };
-    // acoustid.org's score: 1 - 2 × bit error rate at the best offset (≥ half overlap).
-    function similarity(a, b) {
-        if (!a.length || !b.length) return null;
-        const minOverlap = Math.min(a.length, b.length) * 0.5;
-        let best = 0;
-        for (let offset = -FRAMES_MAX_OFFSET; offset <= FRAMES_MAX_OFFSET; offset++) {
-            const start = Math.max(0, offset), end = Math.min(a.length, b.length + offset);
-            const n = end - start;
-            if (n <= 0 || n < minOverlap) continue;
-            let errors = 0;
-            for (let i = start; i < end; i++) errors += popcount(a[i] ^ b[i - offset]);
-            best = Math.max(best, 1 - 2 * errors / (32 * n));
-        }
-        return best;
-    }
+    const { trackInfo, similarity } = mbtbPrints;
     const median = values => {
         const sorted = [...values].sort((a, b) => a - b);
         const mid = sorted.length >> 1;
