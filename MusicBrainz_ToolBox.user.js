@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.297
+// @version      1.0.298
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -245,6 +245,8 @@ const MBTB_ON_MB = /^(?:beta\.)?musicbrainz\.(?:org|eu)$/i.test(location.hostnam
 if (MBTB_ON_MB) {
     const style = document.createElement('style');
     style.textContent = `
+        /* Credited by another name than the artist's: the site tags it, without a style. */
+        .name-variation a { text-decoration: underline dashed; text-underline-offset: 3px; }
         button.open-ac, button.edit-track-recording,
         table td > button:not(.icon):not(.with-label):not(.mbtb-mini) {
             height: 20px; min-height: 0; box-sizing: border-box; padding: 0 5px; font-size: 11px; line-height: 1; }
