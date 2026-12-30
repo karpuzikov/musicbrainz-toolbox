@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.311
+// @version      1.0.312
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -250,12 +250,11 @@ if (MBTB_ON_MB) {
     style.textContent = `
         /* Credited by another name than the artist's: the site tags it, without a style. */
         .name-variation a { text-decoration: underline dashed; text-underline-offset: 3px; }
-        button.open-ac, button.edit-track-recording,
-        table td > button:not(.icon):not(.with-label):not(.mbtb-mini) {
+        table td > button:not(.icon):not(.with-label):not(.mbtb-mini):not(.open-ac):not(.edit-track-recording) {
             height: 20px; min-height: 0; box-sizing: border-box; padding: 0 5px; font-size: 11px; line-height: 1; }
         /* The editor gives the artist "Edit" button a 90px minimum: next to a track/recording
-           difference it stretched. Only as wide as its text, centred in the cell. */
-        #release-editor tr.track td.artist button.open-ac { min-width: 0; width: auto; flex: none; align-self: center; vertical-align: middle; padding: 0 10px; }`;
+           difference it stretched. Only as wide as its text. */
+        #release-editor tr.track td.artist button.open-ac { min-width: 0; width: auto; flex: none; vertical-align: middle; padding: 0 10px; }`;
     document.documentElement.append(style);
 }
 const mbtbUi = (() => {
@@ -3095,7 +3094,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 #release-editor td.${HAS_DIFF} { white-space: nowrap; }
                 /* Field and recording value both show in full: the column widens. */
                 #release-editor tr.track td.artist { min-width: 22em; }
-                #release-editor tr.track td.icon { white-space: nowrap; }
+                #release-editor tr.track td.icon, #release-editor tr.track td.reorder { white-space: nowrap; }
                 /* Columns stay straight: once one row of a medium has something beside its
                    field, every field of that column is the same width. */
                 #release-editor table:has(td.title > .mb-tvr-diff) input.track-name { display: inline-block; width: var(--mbtb-title, 20em) !important; vertical-align: middle; }
@@ -3444,14 +3443,39 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             measure.font = getComputedStyle(element).font;
             return measure.measureText(text).width;
         }
+        // "Recording" over the values of the linked recordings.
+        function headRecordings(table) {
+            for (const column of ['title', 'artist']) {
+                const head = table.querySelector(`th.${column}`);
+                if (!head) continue;
+                let label = head.querySelector('.mbtb-recording-head');
+                const value = table.querySelector(`td.${column} > .mb-tvr-diff .mb-tvr-value`);
+                if (!value) { label?.remove(); continue; }
+                // A table on a hidden tab has no places yet; it is measured when shown.
+                if (!value.offsetWidth) continue;
+                if (!label) {
+                    label = document.createElement('span');
+                    label.className = 'mbtb-recording-head';
+                    label.textContent = 'Recording';
+                    label.style.cssText = 'position:absolute;top:50%;transform:translateY(-50%);white-space:nowrap';
+                    head.style.position = 'relative';
+                    head.append(label);
+                }
+                const left = `${Math.round(value.getBoundingClientRect().left - head.getBoundingClientRect().left)}px`;
+                if (label.style.left !== left) label.style.left = left;
+            }
+        }
+        const resized = new ResizeObserver(() => requestAnimationFrame(alignColumns));
         function alignColumns() {
             for (const table of document.querySelectorAll('#release-editor table:has(input.track-name)')) {
-                for (const [name, selector, text, padding] of [
-                    ['--mbtb-title', 'input.track-name', input => input.value, 20],
-                    ['--mbtb-chip', 'button.mb-toolbox-remove-remixer', chip => chip.textContent, 24],
+                resized.observe(table);
+                for (const [name, selector, text, padding, least] of [
+                    // Never narrower than what the "Title" heading holds.
+                    ['--mbtb-title', 'input.track-name', input => input.value, 20, 220],
+                    ['--mbtb-chip', 'button.mb-toolbox-remove-remixer', chip => chip.textContent, 24, 0],
                 ]) {
                     const widest = Math.max(0, ...[...table.querySelectorAll(selector)].map(el => textWidth(el, text(el))));
-                    const width = widest ? `${Math.ceil(widest) + padding}px` : '';
+                    const width = widest ? `${Math.max(Math.ceil(widest) + padding, least)}px` : '';
                     if (table.style.getPropertyValue(name) !== width) table.style.setProperty(name, width);
                 }
                 // The artist field: its longest credit, plus its Search and Edit buttons.
@@ -3462,12 +3486,13 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 }
                 const width = artist ? `${Math.ceil(artist) + 20}px` : '';
                 if (table.style.getPropertyValue('--mbtb-artist') !== width) table.style.setProperty('--mbtb-artist', width);
+                headRecordings(table);
             }
         }
-        // The remixer buttons are added by another part of the script.
+        // Remixer buttons come from another part of the script, values come and go.
         new MutationObserver(records => {
             if (records.some(record => [...record.addedNodes, ...record.removedNodes]
-                .some(node => node.classList?.contains('mb-toolbox-remove-remixer')))) alignColumns();
+                .some(node => node.matches?.('.mb-toolbox-remove-remixer, .mb-tvr-diff')))) alignColumns();
         }).observe(document.body, { childList: true, subtree: true });
 
         function renderTrack(track) {
@@ -28087,7 +28112,7 @@ const mbtbTicks = (() => {
 // ---------------------------------------------------------------------------
 // Clean titles: release editor; takes store labels such as "(Original Mix)" or
 // "[Explicit]" off the track titles of a medium. The button shows beside the
-// medium's other tracklist buttons only when a title has one.
+// medium's "Title" heading only when a title has one.
 (() => {
     if (!MBTB_ON_MB || !/^\/release(?:\/add|\/[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
     const LABEL = '(?:original mix|album version|(?:explicit|clean)(?: (?:version|mix))?)';
@@ -28113,16 +28138,16 @@ const mbtbTicks = (() => {
     }
     function show() {
         for (const fieldset of document.querySelectorAll('fieldset.advanced-medium')) {
-            const buttons = fieldset.querySelector('.buttons');
-            if (!buttons) continue;
-            let holder = buttons.querySelector('.mbtb-clean');
+            const head = fieldset.querySelector('table th.title');
+            if (!head) continue;
+            let holder = head.querySelector('.mbtb-clean');
             if (!holder) {
-                const status = mbtbEl('span', { role: 'status' });
-                const button = mbtbEl('button', { type: 'button',
-                    title: 'Removes (Original Mix), (album version), explicit and clean from this medium’s track titles' }, 'Clean titles');
+                const status = mbtbEl('span', { role: 'status', style: 'margin-left:.4em;font-weight:normal;font-size:11px' });
+                const button = mbtbEl('button', { type: 'button', className: 'styled-button mbtb-mini',
+                    title: 'Removes (Original Mix), (album version), explicit and clean from this medium’s track titles' }, 'Clean up');
                 button.addEventListener('click', () => clean(fieldset, status));
-                holder = mbtbEl('span', { className: 'mbtb-clean' }, ' ', button, ' ', status);
-                buttons.append(holder);
+                holder = mbtbEl('span', { className: 'mbtb-clean' }, button, status);
+                head.append(holder);
             }
             const button = holder.querySelector('button'), hidden = !dirty(fieldset).length;
             if (button.hidden !== hidden) button.hidden = hidden;
