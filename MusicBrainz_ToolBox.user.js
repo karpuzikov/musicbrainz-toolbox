@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.306
+// @version      1.0.307
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -39,6 +39,7 @@
 // @connect      api.acoustid.org
 // @connect      acoustid.org
 // @connect      musicbrainz.org
+// @connect      metabrainz.org
 // @connect      harmony.pulsewidth.org.uk
 // @connect      music.apple.com
 // @connect      amp-api.music.apple.com
@@ -27425,6 +27426,86 @@ const mbtbMixed = (() => {
 })();
 
 // ---------------------------------------------------------------------------
+// Sign-in for MusicBrainz's web service, which takes many ISRCs in one edit
+// (the browser login only saves one recording at a time). The app is the
+// user's own, registered at MetaBrainz; its ID, secret and tokens stay in the
+// userscript's storage.
+const mbtbOauth = (() => {
+    const KEY = 'mb-oauth', BACK = 'https://musicbrainz.org/', SERVER = 'https://metabrainz.org/oauth2/';
+    const read = () => { try { return JSON.parse(GM_getValue(KEY, '{}')) || {}; } catch { return {}; } };
+    const write = patch => GM_setValue(KEY, JSON.stringify({ ...read(), ...patch }));
+    const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const random = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
+    let next = null; // prepared ahead: the sign-in tab must open inside the click
+    async function prepare() {
+        const verifier = random();
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+        next = { verifier, challenge: base64url(hash), state: random() };
+    }
+    function signIn() {
+        const { verifier, challenge, state } = next, { id } = read();
+        write({ pending: { verifier, state } });
+        window.open(`${SERVER}authorize?${new URLSearchParams({ response_type: 'code', client_id: id,
+            redirect_uri: BACK, scope: 'musicbrainz:submit_isrc', state,
+            code_challenge: challenge, code_challenge_method: 'S256' })}`, '_blank');
+        prepare();
+    }
+    // Asked again every second until MetaBrainz answers.
+    async function token(fields) {
+        const { id, secret } = read();
+        const data = String(new URLSearchParams({ ...fields, client_id: id, client_secret: secret }));
+        for (;;) {
+            const response = await new Promise(resolve => GM_xmlhttpRequest({ method: 'POST', url: `${SERVER}token`,
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, data, timeout: 30000,
+                onload: resolve, onerror: () => resolve(null), ontimeout: () => resolve(null) }));
+            if (response && response.status && response.status !== 429 && response.status < 500) {
+                let json = {};
+                try { json = JSON.parse(response.responseText); } catch {}
+                if (response.status < 300 && json.access_token) {
+                    write({ access: json.access_token, expires: Date.now() + (json.expires_in || 3600) * 1000,
+                        ...(json.refresh_token ? { refresh: json.refresh_token } : {}) });
+                    return json.access_token;
+                }
+                if (json.error === 'invalid_client') write({ id: '', secret: '', access: '', refresh: '' });
+                else write({ access: '', refresh: '' });
+                throw new Error(json.error === 'invalid_client' ? 'MetaBrainz rejected the client ID or secret'
+                    : `MetaBrainz sign-in: ${json.error_description || json.error || response.status}`);
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+    const fresh = () => { const { access, expires } = read(); return access && expires > Date.now() + 60000 ? access : ''; };
+    return {
+        KEY, prepare, signIn, token, read, write,
+        ready: () => Boolean(read().id && read().secret),
+        signedIn: () => Boolean(fresh() || read().refresh),
+        // renew: the server refused the current token.
+        async access(renew) {
+            if (!renew && fresh()) return fresh();
+            const { refresh } = read();
+            return refresh ? token({ grant_type: 'refresh_token', refresh_token: refresh }) : '';
+        },
+    };
+})();
+
+// The page MetaBrainz sends the sign-in back to.
+(() => {
+    if (location.hostname !== 'musicbrainz.org' || location.pathname !== '/') return;
+    const query = new URLSearchParams(location.search), { pending } = mbtbOauth.read();
+    if (!pending || query.get('state') !== pending.state) return;
+    history.replaceState(null, '', '/');
+    const show = text => document.querySelector('#content h1, #content h2')?.append(
+        mbtbEl('span', { role: 'status', style: 'margin-left:1em; font-size:13px; font-weight:normal' }, text));
+    mbtbOauth.write({ pending: null });
+    if (!query.get('code')) { show('MusicBrainz ToolBox: access was not allowed.'); return; }
+    mbtbOauth.token({ grant_type: 'authorization_code', code: query.get('code'),
+        redirect_uri: 'https://musicbrainz.org/', code_verifier: pending.verifier })
+        .then(() => { show('MusicBrainz ToolBox: signed in, you can close this tab.'); window.close(); })
+        .catch(error => show(`MusicBrainz ToolBox: ${error.message}`));
+})();
+
+// ---------------------------------------------------------------------------
 // Sortable tables (after loujine's "Display sort button on table columns"):
 // a click on a column heading of a list sorts its rows by that column, a
 // second click the other way. Lengths, numbers and dates sort by value, empty
@@ -27664,7 +27745,21 @@ const mbtbTicks = (() => {
         title: 'Paste the ISRCs in track order; they go to every track, or to the ticked ones' });
     const submit = mbtbFormButton('Submit', 'Submit the new ISRCs shown in the tracklist');
     submit.disabled = true;
-    isrcTool.set(['Paste ISRCs:', field], ['', submit]);
+    // Asked once: the user's own MetaBrainz application.
+    const appId = mbtbEl('input', { type: 'text', className: 'mbtb-app', placeholder: 'Client ID', ariaLabel: 'MetaBrainz client ID', spellcheck: false });
+    const appSecret = mbtbEl('input', { type: 'password', className: 'mbtb-app', placeholder: 'Client secret', ariaLabel: 'MetaBrainz client secret' });
+    const setup = mbtbEl('span', { className: 'mbtb-app-setup', hidden: true },
+        mbtbEl('a', { href: 'https://metabrainz.org/profile/applications', target: '_blank',
+            title: 'New application; callback URL: https://musicbrainz.org/' }, 'Register app'), ' ', appId, ' ', appSecret, ' ');
+    for (const input of [appId, appSecret]) {
+        input.addEventListener('input', () => {
+            if (appId.value.trim() && appSecret.value.trim()) {
+                mbtbOauth.write({ id: appId.value.trim(), secret: appSecret.value.trim(), access: '', refresh: '' });
+            }
+        });
+        input.addEventListener('change', () => { if (mbtbOauth.ready()) setup.hidden = true; });
+    }
+    isrcTool.set(['Paste ISRCs:', field], ['', setup, submit]);
     const style = document.createElement('style');
     style.textContent = `
         input.mbtb-isrc-new { width: 15ch; margin-left: .5em; padding: 0 2px; font: 11px monospace; color: inherit;
@@ -27673,6 +27768,7 @@ const mbtbTicks = (() => {
         input.mbtb-isrc-new.mbtb-new { border-color: #2a2; border-width: 2px; }
         input.mbtb-isrc-new.mbtb-bad { border-color: #e53935; border-width: 2px; }
         input.mbtb-isrc-new.mbtb-old { opacity: .5; }
+        .mbtb-inline input.mbtb-app { width: 8em; margin-right: 0; font-size: 12px; }
         .mbtb-isrc-go { font-weight: normal; white-space: nowrap; }
         .mbtb-isrc-go .styled-button { float: none; font-size: 12px; padding: 1px 8px; margin: 0; }
         .mbtb-isrc-go .styled-button[hidden] { display: none; }`;
@@ -27841,6 +27937,8 @@ const mbtbTicks = (() => {
 
     async function open() {
         hide();
+        setup.hidden = mbtbOauth.ready();
+        mbtbOauth.prepare();
         isrcTool.setStatus('…');
         await load();
         prefill = [];
@@ -27862,58 +27960,76 @@ const mbtbTicks = (() => {
         assign();
     }
 
-    // Edit form of a recording, rebuilt from the page the site itself serves.
-    async function addIsrcs(gid, isrcs, note) {
-        const url = `/recording/${gid}/edit`;
-        const html = await (await fetch(url, { credentials: 'same-origin' })).text();
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const form = [...doc.forms].find(f => (f.getAttribute('method') || '').toLowerCase() === 'post' && f.querySelector('[name$=".name"]'));
-        if (!form) throw new Error('edit form not found (not logged in?)');
-        const body = new URLSearchParams();
-        let isrcCount = 0;
-        for (const el of form.elements) {
-            if (!el.name || el.disabled || el.type === 'submit' || el.type === 'button') continue;
-            if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
-            if (/\.isrcs\.\d+$/.test(el.name)) isrcCount++;
-            if (/\.edit_note$/.test(el.name)) continue;
-            body.append(el.name, el.value);
+    // All ISRCs in one request: MusicBrainz makes one edit of them (per 100).
+    // A repeat after no answer first drops what already became an edit.
+    async function send(entries, note) {
+        const xml = text => text.replace(/[<>&"]/g, c => `&#${c.charCodeAt(0)};`);
+        let renew = false;
+        for (let attempt = 0; entries.length; attempt++) {
+            if (attempt) {
+                const left = [];
+                for (const [gid, isrcs] of entries) {
+                    if (!await mbtbPending(`recording/${gid}`, isrcs)) left.push([gid, isrcs]);
+                }
+                entries = left;
+                if (!entries.length) return;
+            }
+            const access = await mbtbOauth.access(renew);
+            if (!access) break;
+            const body = '<?xml version="1.0" encoding="UTF-8"?><metadata xmlns="http://musicbrainz.org/ns/mmd-2.0#">'
+                + `<edit-note>${xml(note)}</edit-note><recording-list>`
+                + entries.map(([gid, isrcs]) => `<recording id="${gid}"><isrc-list count="${isrcs.length}">`
+                    + isrcs.map(isrc => `<isrc id="${isrc}"/>`).join('') + '</isrc-list></recording>').join('')
+                + '</recording-list></metadata>';
+            let response = null;
+            try {
+                response = await __mbtbPageFetch(`/ws/2/recording?client=MusicBrainzToolBox-${GM_info.script.version}`, {
+                    method: 'POST', credentials: 'omit', body,
+                    headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/xml; charset=utf-8' },
+                });
+            } catch {}
+            if (response?.ok) return;
+            if (response?.status === 401 && !renew) { renew = true; continue; }
+            if (response && response.status !== 429 && response.status < 500) {
+                if (response.status === 401) break;
+                const text = new DOMParser().parseFromString(await response.text(), 'text/xml').querySelector('error text');
+                throw new Error(text?.textContent || `MusicBrainz ${response.status}`);
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000));
         }
-        // The artist credit inputs are drawn by the page's scripts, so read
-        // them from the data the page embeds.
-        const at = html.indexOf('"artist_credit":{"names":');
-        if (at < 0) throw new Error('artist credit not found');
-        const start = html.indexOf('[', at);
-        let depth = 0, end = start;
-        for (let inString = false, i = start; i < html.length; i++) {
-            const c = html[i];
-            if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; }
-            else if (c === '"') inString = true;
-            else if (c === '[' || c === '{') depth++;
-            else if (c === ']' || c === '}') { if (--depth === 0) { end = i + 1; break; } }
+        if (entries.length) {
+            mbtbOauth.write({ access: '', refresh: '' });
+            throw new Error('signed out; press Submit to sign in again');
         }
-        const prefix = form.querySelector('[name$=".name"]').name.replace(/\.name$/, '');
-        JSON.parse(html.slice(start, end)).forEach((credit, i) => {
-            const base = `${prefix}.artist_credit.names.${i}`;
-            body.append(`${base}.name`, credit.name);
-            body.append(`${base}.join_phrase`, credit.joinPhrase ?? '');
-            body.append(`${base}.artist.name`, credit.artist.name);
-            body.append(`${base}.artist.id`, credit.artist.id);
-        });
-        isrcs.forEach((isrc, i) => body.append(`${prefix}.isrcs.${isrcCount + i}`, isrc));
-        body.append(`${prefix}.edit_note`, note);
-        const response = await fetch(url, {
-            method: 'POST', credentials: 'same-origin', body,
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        });
-        if (!response.ok || /\/edit\/?$/.test(new URL(response.url).pathname)) {
-            throw new Error('MusicBrainz did not accept the edit');
-        }
-        mbtbRecCache.drop(gid);
     }
+
+    // Sign-in finished in the other tab: the pressed Submit goes on.
+    let waiting = false;
+    GM_addValueChangeListener(mbtbOauth.KEY, () => {
+        if (!waiting || !mbtbOauth.signedIn()) return;
+        waiting = false;
+        submit.click();
+    });
 
     submit.addEventListener('click', async event => {
         event.preventDefault();
         if (busy || !plan.length) return;
+        if (!mbtbOauth.ready()) {
+            setup.hidden = false;
+            isrcTool.setStatus('Enter your client ID and secret first', 'bad');
+            appId.focus();
+            pressed = true;
+            mediumButtons();
+            return;
+        }
+        if (!mbtbOauth.signedIn()) {
+            waiting = true;
+            pressed = true;
+            mbtbOauth.signIn();
+            isrcTool.setStatus('Allow access in the new tab…');
+            mediumButtons();
+            return;
+        }
         busy = true;
         field.disabled = true;
         submit.disabled = true;
@@ -27922,28 +28038,35 @@ const mbtbTicks = (() => {
         follow.observe(isrcTool.panel.querySelector('.mbtb-status'), { childList: true });
         mediumButtons();
         const note = mbtbNote(query.get('edit-note') || '', 'Added: the ISRCs', SCRIPT);
-        let done = 0;
-        const failed = [];
-        let pending = 0;
-        for (const [gid, entry] of plan) {
-            isrcTool.setStatus(`${done + failed.length + pending + 1}/${plan.length}`);
-            try {
+        const chosen = [...plan];
+        try {
+            const entries = [];
+            let pending = 0, checked = 0;
+            for (const [gid, entry] of chosen) {
+                isrcTool.setStatus(`Checking ${++checked}/${chosen.length}`);
                 const isrcs = [];
                 for (const isrc of entry.isrcs) {
                     if (!await mbtbPending(`recording/${gid}`, [isrc])) isrcs.push(isrc);
                 }
-                if (!isrcs.length) { pending++; continue; }
-                await addIsrcs(gid, isrcs, note);
-                tracks.filter(track => track.gid === gid).forEach(track => track.isrcs.push(...entry.isrcs));
-                done++;
-            } catch (error) {
-                failed.push(`${entry.title} (${error.message})`);
+                if (isrcs.length) entries.push([gid, isrcs]); else pending++;
             }
+            const count = entries.reduce((sum, [, isrcs]) => sum + isrcs.length, 0);
+            isrcTool.setStatus('Sending…');
+            await send(entries, note);
+            for (const [gid] of entries) {
+                mbtbRecCache.drop(gid);
+                const sent = chosen.find(([id]) => id === gid)[1].isrcs;
+                tracks.filter(track => track.gid === gid).forEach(track => track.isrcs.push(...sent));
+            }
+            const edits = Math.ceil(count / 100);
+            refresh(); // sent ones stop being green
+            isrcTool.setStatus([count && `${count} ISRC${count === 1 ? '' : 's'} sent in ${edits} edit${edits === 1 ? '' : 's'}`,
+                pending && `${pending} already pending`].filter(Boolean).join('; '), 'ok');
+        } catch (error) {
+            refresh();
+            isrcTool.setStatus(`Not sent: ${error.message}`, 'bad');
         }
-        refresh(); // sent ones stop being green
-        isrcTool.setStatus(`${done} of ${done + failed.length + pending} recordings updated`
-            + (pending ? `; ${pending} already pending` : '')
-            + (failed.length ? `; not sent: ${failed.join('; ')}` : ''), failed.length ? 'bad' : 'ok');
+        setup.hidden = mbtbOauth.ready();
         field.disabled = false;
         busy = false;
         follow.disconnect();
