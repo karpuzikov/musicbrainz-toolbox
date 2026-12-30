@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.316
+// @version      1.0.317
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27496,7 +27496,9 @@ const mbtbMixed = (() => {
 // user's own, registered at MetaBrainz; its ID, secret and tokens stay in the
 // userscript's storage.
 const mbtbOauth = (() => {
-    const KEY = 'mb-oauth', BACK = 'https://musicbrainz.org/', SERVER = 'https://metabrainz.org/oauth2/';
+    // What the earlier fields held may be the autofilled account login: dropped.
+    GM_deleteValue('mb-oauth');
+    const KEY = 'mb-oauth-app', BACK = 'https://musicbrainz.org/', SERVER = 'https://metabrainz.org/oauth2/';
     const read = () => { try { return JSON.parse(GM_getValue(KEY, '{}')) || {}; } catch { return {}; } };
     const write = patch => GM_setValue(KEY, JSON.stringify({ ...read(), ...patch }));
     const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
@@ -27811,8 +27813,8 @@ const mbtbTicks = (() => {
     const submit = mbtbFormButton('Submit', 'Submit the new ISRCs shown in the tracklist');
     submit.disabled = true;
     // Asked once: the user's own MetaBrainz application.
-    const appId = mbtbEl('input', { type: 'text', className: 'mbtb-app', placeholder: 'Client ID', ariaLabel: 'MetaBrainz client ID', spellcheck: false });
-    const appSecret = mbtbEl('input', { type: 'password', className: 'mbtb-app', placeholder: 'Client secret', ariaLabel: 'MetaBrainz client secret' });
+    const appId = mbtbEl('input', { type: 'text', className: 'mbtb-app', placeholder: 'App client ID', ariaLabel: 'MetaBrainz application client ID', autocomplete: 'off', spellcheck: false });
+    const appSecret = mbtbEl('input', { type: 'text', className: 'mbtb-app mbtb-secret', placeholder: 'App client secret', ariaLabel: 'MetaBrainz application client secret', autocomplete: 'off', spellcheck: false });
     const setup = mbtbEl('span', { className: 'mbtb-app-setup', hidden: true },
         mbtbEl('a', { href: 'https://metabrainz.org/profile/applications', target: '_blank',
             title: 'New application; callback URL: https://musicbrainz.org/' }, 'Register app'), ' ', appId, ' ', appSecret, ' ');
@@ -27822,7 +27824,6 @@ const mbtbTicks = (() => {
                 mbtbOauth.write({ id: appId.value.trim(), secret: appSecret.value.trim(), access: '', refresh: '' });
             }
         });
-        input.addEventListener('change', () => { if (mbtbOauth.ready()) setup.hidden = true; });
     }
     isrcTool.set(['Paste ISRCs:', field], ['', setup, submit]);
     const style = document.createElement('style');
@@ -27833,7 +27834,8 @@ const mbtbTicks = (() => {
         input.mbtb-isrc-new.mbtb-new { border-color: #2a2; border-width: 2px; }
         input.mbtb-isrc-new.mbtb-bad { border-color: #d98200; border-width: 2px; }
         input.mbtb-isrc-new.mbtb-old { opacity: .5; }
-        .mbtb-inline input.mbtb-app { width: 8em; margin-right: 0; font-size: 12px; }
+        .mbtb-inline input.mbtb-app { width: 10em; margin-right: 0; font-size: 12px; }
+        input.mbtb-secret:not(:placeholder-shown) { -webkit-text-security: disc; }
         .mbtb-isrc-go { font-weight: normal; white-space: nowrap; }
         .mbtb-isrc-go .styled-button { float: none; font-size: 12px; padding: 1px 8px; margin: 0; }
         .mbtb-isrc-go .styled-button[hidden] { display: none; }`;
@@ -28002,7 +28004,7 @@ const mbtbTicks = (() => {
 
     async function open() {
         hide();
-        setup.hidden = mbtbOauth.ready();
+        showSetup();
         mbtbOauth.prepare();
         isrcTool.setStatus('…');
         await load();
@@ -28070,7 +28072,14 @@ const mbtbTicks = (() => {
 
     // Sign-in finished in the other tab: the pressed Submit goes on.
     let waiting = false;
+    function showSetup() {
+        const { id = '', secret = '' } = mbtbOauth.read();
+        if (id) appId.value = id;
+        if (secret) appSecret.value = secret;
+        setup.hidden = mbtbOauth.signedIn();
+    }
     GM_addValueChangeListener(mbtbOauth.KEY, () => {
+        if (mbtbOauth.signedIn()) setup.hidden = true;
         if (!waiting || !mbtbOauth.signedIn()) return;
         waiting = false;
         submit.click();
@@ -28088,6 +28097,7 @@ const mbtbTicks = (() => {
             return;
         }
         if (!mbtbOauth.signedIn()) {
+            setup.hidden = false;
             waiting = true;
             pressed = true;
             mbtbOauth.signIn();
@@ -28131,7 +28141,7 @@ const mbtbTicks = (() => {
             refresh();
             isrcTool.setStatus(`Not sent: ${error.message}`, 'bad');
         }
-        setup.hidden = mbtbOauth.ready();
+        showSetup();
         field.disabled = false;
         busy = false;
         follow.disconnect();
