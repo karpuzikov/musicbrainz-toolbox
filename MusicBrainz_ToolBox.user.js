@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.321
+// @version      1.0.322
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2072,59 +2072,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             .toLocaleLowerCase('en-US')
             .replace(/[\p{P}\p{S}\s]+/gu, '');
     
-        const openUniqueReleaseOrResults = async (query, catalogNumber = null, ifNone = null) => {
-            const resultsUrl = buildSearchUrl(query);
-            const apiUrl = new URL('/ws/2/release/', location.origin);
-            apiUrl.searchParams.set('query', query);
-            apiUrl.searchParams.set('fmt', 'json');
-            apiUrl.searchParams.set('limit', catalogNumber ? '100' : '2');
-    
-            try {
-                const response = await __mbToolBoxFetch(apiUrl, {
-                    credentials: 'same-origin',
-                    headers: {
-                        Accept: 'application/json'
-                    }
-                });
-    
-                if (response.ok) {
-                    const data = await response.json();
-                    const releases = Array.isArray(data.releases) ? data.releases : [];
-                    if (ifNone && !Number(data.count)) return ifNone();
-    
-                    if (catalogNumber) {
-                        const wanted = normalizeCatalogNumber(catalogNumber);
-                        const exactMatches = releases.filter((release) =>
-                            Array.isArray(release['label-info']) &&
-                            release['label-info'].some((labelInfo) =>
-                                normalizeCatalogNumber(labelInfo?.['catalog-number']) === wanted
-                            )
-                        );
-    
-                        const uniqueExactMatches = [
-                            ...new Map(
-                                exactMatches
-                                    .filter((release) => release?.id)
-                                    .map((release) => [release.id, release])
-                            ).values()
-                        ];
-    
-                        if (uniqueExactMatches.length === 1) {
-                            location.assign('/release/' + uniqueExactMatches[0].id);
-                            return;
-                        }
-                    } else if (Number(data.count) === 1 && releases.length === 1 && releases[0]?.id) {
-                        location.assign('/release/' + releases[0].id);
-                        return;
-                    }
-                }
-            } catch {
-                // Fall back to the normal MusicBrainz results page.
-            }
-    
-            location.assign(resultsUrl.toString());
-        };
-    
         const normalizeLabelCode = (value) => String(value ?? '')
             .replace(/^0+(?=\d)/, '');
 
@@ -2137,40 +2084,47 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return variants.join(' OR ');
         };
 
-        const openUniqueLabelOrResults = async (query, code) => {
-            const resultsUrl = buildSearchUrl(query, 'label');
-            const apiUrl = new URL('/ws/2/label/', location.origin);
-            apiUrl.searchParams.set('query', query);
-            apiUrl.searchParams.set('fmt', 'json');
-            apiUrl.searchParams.set('limit', '100');
-
-            try {
-                const response = await __mbToolBoxFetch(apiUrl, {
-                    credentials: 'same-origin',
-                    headers: { Accept: 'application/json' }
-                });
-
-                if (response.ok) {
-                    const data = await response.json();
-                    const labels = Array.isArray(data.labels) ? data.labels : [];
-                    const label = labels[0];
-                    if (Number(data.count) === 1 && labels.length === 1 &&
-                        label?.id && normalizeLabelCode(label['label-code']) === code) {
-                        location.assign('/label/' + label.id);
-                        return;
-                    }
-                }
-            } catch {
-                // Fall back to the normal MusicBrainz label search results.
-            }
-
-            location.assign(resultsUrl.toString());
+        // A search opens its results page at once: the web service is often busy
+        // and made Enter look dead. The only match is then opened from there.
+        const openSearch = (kind, value, replace = false) => {
+            const url = kind === 'label'
+                ? buildSearchUrl(buildLabelCodeQuery(value), 'label')
+                : buildSearchUrl(kind === 'barcode'
+                    ? 'barcode:' + value.replace(/[\s-]/g, '')
+                    : 'catno:"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"');
+            url.hash = 'mbtb-code=' + kind + ':' + encodeURIComponent(value);
+            location[replace ? 'replace' : 'assign'](url.toString());
         };
 
-        const openCatalogNumber = (value, ifNone = null) => openUniqueReleaseOrResults(
-            'catno:"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"', value, ifNone);
-        const openLabelCode = (digits) =>
-            openUniqueLabelOrResults(buildLabelCodeQuery(digits), normalizeLabelCode(digits));
+        const openOnlyMatch = () => {
+            const found = /^#mbtb-code=(barcode|catno|label):(.*)$/.exec(location.hash);
+            if (!found || location.pathname !== '/search') return;
+            history.replaceState(history.state, '', location.pathname + location.search);
+            const [kind, value] = [found[1], decodeURIComponent(found[2])];
+            const table = document.querySelector('#content table.tbl');
+            // No table and the search form again: nothing was found.
+            const none = !table && Boolean(document.querySelector('#content .searchform'));
+            const rows = table ? [...table.querySelectorAll(':scope > tbody > tr')] : [];
+            const linkOf = (row, type) => row.querySelector(`a[href^="/${type}/"]:not([href$="/cover-art"])`)?.getAttribute('href');
+            let match = null;
+            if (kind === 'barcode') {
+                if (none) return openSearch('catno', value, true);
+                if (rows.length === 1) match = linkOf(rows[0], 'release');
+            } else if (kind === 'catno') {
+                if (none && /^\d{1,6}$/.test(value)) return openSearch('label', value, true);
+                const wanted = normalizeCatalogNumber(value);
+                const exact = [...new Set(rows.filter(row => [...row.querySelectorAll('.catalog-number')]
+                    .some(cell => normalizeCatalogNumber(cell.textContent) === wanted))
+                    .map(row => linkOf(row, 'release')))];
+                if (exact.length === 1) match = exact[0];
+            } else if (rows.length === 1 && [...rows[0].cells].some(cell =>
+                /^LC\s*\d+$/.test(cell.textContent.trim()) &&
+                normalizeLabelCode(cell.textContent.replace(/\D/g, '')) === normalizeLabelCode(value))) {
+                match = linkOf(rows[0], 'label');
+            }
+            if (match) location.replace(match);
+        };
+        openOnlyMatch();
 
         // "LC 193": label code. 8-14 digits: barcode, else catalog number.
         // Anything else: catalog number; a short number no release has is a label code.
@@ -2186,11 +2140,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const digits = value.replace(/[\s-]/g, '');
 
             if (labelCode) {
-                openLabelCode(labelCode[1]);
+                openSearch('label', labelCode[1]);
             } else if (/^\d{8,14}$/.test(digits)) {
-                openUniqueReleaseOrResults('barcode:' + digits, null, () => openCatalogNumber(value));
+                openSearch('barcode', value);
             } else {
-                openCatalogNumber(value, /^\d{1,6}$/.test(value) ? () => openLabelCode(value) : null);
+                openSearch('catno', value);
             }
         });
     })();
