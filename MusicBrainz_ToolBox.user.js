@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.295
+// @version      1.0.296
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -29015,6 +29015,90 @@ const mbtbTicks = (() => {
         if (missing.length) offer(key, missing);
         else forget(key);
     })().catch(error => console.warn('[MusicBrainz ToolBox] AcoustID submission not offered', error));
+})();
+
+// ---------------------------------------------------------------------------
+// Aliases: once a release is added, a track title that differs from its
+// recording's title becomes an alias of that recording, and a credited name that
+// differs from the artist's name an alias of that artist (unless the alias is
+// there, or an open edit already adds it or renames to it). Not for special
+// purpose artists.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const gid = /^\/release\/([0-9a-f-]{36})\/?$/i.exec(location.pathname)?.[1];
+    if (!gid || !/\/release\/add(?:[?#]|$)/.test(document.referrer)) return;
+    const DONE = 'aliases-done';
+    const VARIOUS = '89ad4ac3-39f7-470e-963a-56509c546377';
+    if (GM_getValue(DONE, []).includes(gid)) return;
+
+    const pending = async (type, id, name) => {
+        const wanted = normalizeText(name).toLowerCase();
+        const kinds = new RegExp(`alias|edit-${type}(?!-credit)`);
+        return (await mbtbOpenEdits(`${type}/${id}`)).some(edit => kinds.test(edit.kind) && edit.text.includes(wanted));
+    };
+    // Sends the site's own add-alias form, filled in.
+    async function addAlias({ type, id, name }) {
+        const url = `/${type}/${id}/add-alias`;
+        if (await pending(type, id, name)) return false;
+        const page = await mbtbAnswer(url);
+        const form = new DOMParser().parseFromString(await page.text(), 'text/html').querySelector('form.edit-alias');
+        if (!form) throw new Error('log in to MusicBrainz');
+        const body = new URLSearchParams();
+        for (const field of form.querySelectorAll('input, select, textarea')) {
+            if (!field.name || (/^(checkbox|radio)$/.test(field.type) && !field.checked)) continue;
+            body.append(field.name, field.value || '');
+        }
+        body.set('edit-alias.name', name);
+        body.set('edit-alias.sort_name', name);
+        body.delete('edit-alias.primary_for_locale');
+        body.set('edit-alias.edit_note', mbtbNote('',
+            (type === 'artist' ? 'Added the credited name as an alias: it differs from the artist name on '
+                : 'Added the track title as an alias: it differs from the recording title on ') + `${location.origin}/release/${gid}`, MBTB_SCRIPT_URL));
+        const response = await mbtbAnswer(url, { method: 'POST', body });
+        if (!response.ok || /\/add-alias\b/.test(response.url)) throw new Error(`MusicBrainz refused “${name}”`);
+        return true;
+    }
+
+    (async () => {
+        const release = await mbtbWs(`release/${gid}?inc=recordings+media+artist-credits+aliases`);
+        const wanted = new Map();
+        const want = (type, entity, main, name) => {
+            if (!entity || !name || name === main || (entity.aliases || []).some(alias => alias.name === name)) return;
+            wanted.set(`${entity.id}\n${name}`, { type, id: entity.id, name });
+        };
+        const credited = credit => {
+            for (const { name, artist } of credit || []) {
+                if (artist && artist.id !== VARIOUS && !/^\[.*\]$/.test(artist.name)) want('artist', artist, artist.name, name);
+            }
+        };
+        credited(release['artist-credit']);
+        for (const medium of release.media || []) {
+            for (const track of [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])].filter(Boolean)) {
+                credited(track['artist-credit']);
+                want('recording', track.recording, track.recording?.title, track.title);
+            }
+        }
+        if (!wanted.size) return;
+        const status = mbtbEl('span', { className: 'mbtb-alias-status', role: 'status',
+            style: 'margin-left: 1em; font-size: 12px; font-weight: normal; vertical-align: middle;' });
+        // Beside "Tracklist"; the site redraws it, so it is put back.
+        const attach = () => {
+            const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
+            if (heading && !status.isConnected) heading.append(status);
+        };
+        attach();
+        new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
+        let added = 0, done = 0;
+        const problems = [];
+        for (const alias of wanted.values()) {
+            status.textContent = `Adding aliases ${++done}/${wanted.size}…`;
+            try { if (await addAlias(alias)) added++; }
+            catch (error) { problems.push(error.message); }
+        }
+        if (!problems.length) GM_setValue(DONE, [...GM_getValue(DONE, []).slice(-49), gid]);
+        status.textContent = `${added} alias${added === 1 ? '' : 'es'} added` +
+            (problems.length ? `, ${problems.length} not added: ${problems[0]}. Reload to retry.` : '.');
+    })().catch(error => console.warn('[MusicBrainz ToolBox] aliases not added', error));
 })();
 
 // ---------------------------------------------------------------------------
