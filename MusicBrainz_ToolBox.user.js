@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.301
+// @version      1.0.302
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25513,7 +25513,9 @@ const mbtbTrackBar = (() => {
             /* A short form shares the heading's line. */
             h2 .mbtb-inline { display: inline-block; margin-left: 1em; font-size: 12px; font-weight: normal; color: initial; vertical-align: middle; }
             .mbtb-inline :is(table, tbody, tr, td) { display: inline; }
-            .mbtb-inline input[type="text"] { width: 24em; margin-right: .5em; }`;
+            .mbtb-inline input[type="text"] { width: 24em; margin-right: .5em; }
+            .mbtb-inline .styled-button { font-size: 13px; padding: 4px 12px; margin: 0; }
+            .mbtb-inline .styled-button[hidden] { display: none; }`;
         document.head.append(style);
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape') tools.forEach(tool => tool.close());
@@ -27502,7 +27504,8 @@ const mbtbMixed = (() => {
 // Ticks in the tracklist, shared by the tracklist tools. Like choosing files:
 // click ticks one, Shift+click ticks or unticks the whole range from the
 // last one clicked, and dragging over the boxes ticks or unticks every box
-// passed. Shown while one of those tools is open.
+// passed. The box in a medium's heading ticks all of it. Shown while one of
+// those tools is open.
 const mbtbTicks = (() => {
     const boxes = new Map(); // recording gid -> checkbox
     const users = new Set();
@@ -27511,8 +27514,7 @@ const mbtbTicks = (() => {
         const style = document.createElement('style');
         style.textContent = `
             input.mbtb-tick { margin: 0 4px 0 0; vertical-align: middle; cursor: pointer; }
-            table.tbl.medium.mbtb-ticking { user-select: none; }
-            table.tbl.medium tr.mbtb-ticked > td { box-shadow: inset 0 0 0 999px rgba(235, 116, 59, .15); }`;
+            table.tbl.medium.mbtb-ticking { user-select: none; }`;
         document.head.append(style);
         document.addEventListener('mouseup', () => {
             painting = null;
@@ -27525,7 +27527,32 @@ const mbtbTicks = (() => {
         box.checked = state;
         box.closest('tr')?.classList.toggle('mbtb-ticked', state);
     }
-    function changed() { users.forEach(user => user.onChange?.()); }
+    function changed() {
+        for (const head of document.querySelectorAll('input.mbtb-medium-tick')) {
+            const own = [...head.closest('table').querySelectorAll('tbody input.mbtb-tick')];
+            if (!own.length) continue;
+            const ticked = own.filter(box => box.checked).length;
+            head.checked = ticked === own.length;
+            head.indeterminate = ticked > 0 && !head.checked;
+        }
+        users.forEach(user => user.onChange?.());
+    }
+    // A box in each medium's heading; a collapsed medium is opened to be ticked.
+    function heads() {
+        for (const cell of document.querySelectorAll('#content table.tbl.medium > thead > tr:first-child > th:first-child')) {
+            if (cell.querySelector('.mbtb-medium-tick')) continue;
+            const head = mbtbEl('input', { type: 'checkbox', className: 'mbtb-tick mbtb-medium-tick', title: 'Tick the whole medium' });
+            head.setAttribute('aria-label', 'Tick the whole medium');
+            head.addEventListener('change', () => {
+                const table = head.closest('table');
+                const own = [...table.querySelectorAll('tbody input.mbtb-tick')];
+                own.forEach(box => set(box, head.checked));
+                if (!own.length && head.checked) table.querySelector('a.expand-medium')?.click();
+                changed();
+            });
+            cell.prepend(head);
+        }
+    }
     function attach({ recording, cell }) {
         const old = boxes.get(recording);
         if (old) { // a redrawn row gets its box back
@@ -27560,18 +27587,26 @@ const mbtbTicks = (() => {
         });
         boxes.set(recording, box);
         cell.prepend(box);
+        heads();
+        if (cell.closest('table')?.querySelector('.mbtb-medium-tick')?.checked) {
+            set(box, true);
+            changed();
+        }
     }
     function show() {
         if (!stop) {
             if (!boxes.size) addStyle();
             stop = mbtbEachTrackRow(attach);
         }
+        heads();
+        document.querySelectorAll('.mbtb-medium-tick').forEach(head => { head.hidden = false; });
         boxes.forEach(box => { box.hidden = false; box.closest('tr')?.classList.toggle('mbtb-ticked', box.checked); });
     }
     function hide() {
         stop?.();
         stop = null;
         boxes.forEach(box => { box.hidden = true; box.closest('tr')?.classList.remove('mbtb-ticked'); });
+        document.querySelectorAll('.mbtb-medium-tick').forEach(head => { head.hidden = true; });
     }
     return {
         // A tool that uses the ticks: { onChange }. Returns open/close functions.
@@ -27861,33 +27896,32 @@ const mbtbTicks = (() => {
 
 // ---------------------------------------------------------------------------
 // Mark recordings as video (after loujine's "Mark recordings as video"):
-// release pages; the ticked recordings, all edits in one request.
+// release pages; the ticked recordings, all edits in one request. The button
+// shows beside "Tracklist" once something is ticked; closing keeps the ticks.
 (() => {
     if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
-    let video = new Set(), all = [];
-    const submit = mbtbFormButton('Mark', 'Mark these recordings as videos',
-        () => send().catch(error => tool.setStatus(error.message, 'bad')));
+    let video = new Set();
+    const submit = mbtbFormButton('Mark video', 'Mark the ticked recordings as videos',
+        () => send().catch(error => { tool.setStatus(error.message, 'bad'); submit.disabled = false; }));
     const ticks = mbtbTicks.use({ onChange: () => update() });
-    const tool = mbtbTrackBar({ label: 'Mark as video', order: 3,
-        title: 'Mark every recording of this release, or only the ticked ones, as a video',
+    const tool = mbtbTrackBar({ label: 'Mark as video', order: 3, inline: true,
+        title: 'Tick tracks, or a whole medium, then mark them as videos',
         onOpen: () => { ticks.open(); update(); load().catch(error => tool.setStatus(error.message, 'bad')); },
-        onClose: () => { mbtbTicks.setAll(false); ticks.close(); } });
+        onClose: () => ticks.close() });
     tool.set(['', submit]);
     async function load() {
         const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
         const tracks = release.media.flatMap(medium => medium.tracks || []);
-        all = [...new Set(tracks.map(track => track.recording.id))];
         video = new Set(tracks.filter(track => track.recording.video).map(track => track.recording.id));
         update();
     }
-    const targets = () => {
-        const ticked = mbtbTicks.ticked();
-        return (ticked.length ? ticked : all).filter(gid => !video.has(gid));
-    };
+    const targets = () => mbtbTicks.ticked().filter(gid => !video.has(gid));
     function update() {
-        const count = targets().length;
-        mbtbWord(submit, count ? `Mark ${count}` : 'Mark');
-        submit.disabled = !count;
+        const ticked = mbtbTicks.ticked().length, count = targets().length;
+        submit.hidden = !count;
+        submit.disabled = false;
+        tool.setStatus(count ? `${count} track${count === 1 ? '' : 's'} ticked`
+            : ticked ? 'Ticked tracks are videos already' : 'Tick tracks or a whole medium');
     }
     async function send() {
         const gids = targets();
@@ -27897,8 +27931,8 @@ const mbtbTicks = (() => {
         const { skipped } = await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, video: true })),
             mbtbNote('', `Marked: ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video`, MBTB_SCRIPT_URL));
         gids.forEach(gid => video.add(gid));
-        update();
-        tool.setStatus(`${gids.length - skipped} submitted` + (skipped ? `, ${skipped} already pending` : ''), 'ok');
+        mbtbTicks.setAll(false);
+        tool.setStatus(`${gids.length - skipped} video edit(s) submitted` + (skipped ? `, ${skipped} already pending` : ''), 'ok');
     }
 })();
 
