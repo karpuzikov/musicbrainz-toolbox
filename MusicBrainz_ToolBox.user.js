@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.307
+// @version      1.0.308
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2603,8 +2603,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const STYLE_ID = 'mb-toolbox-remixer-credit-style';
         const BUTTON_ID = 'mb-toolbox-remove-remixers';
         const STATUS_ID = 'mb-toolbox-remixer-credit-status';
-        const ROW_CLASS = 'mb-toolbox-remixer-credit-row';
-        const ALL_REMIXERS_CLASS = 'mb-toolbox-remixer-credit-all-remixers';
+        const CHIP_CLASS = 'mb-toolbox-remove-remixer';
         const REMIX_WORD = /\b(?:remix(?:ed)?|rmx|mix|rework|bootleg)\b/i;
 
         let running = false;
@@ -2760,12 +2759,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const style = document.createElement('style');
             style.id = STYLE_ID;
             style.textContent = [
-                '#tracklist tr.' + ROW_CLASS + ' > td:first-child {',
-                '    box-shadow: inset 5px 0 0 #e53935 !important;',
-                '}',
-                '#tracklist tr.' + ALL_REMIXERS_CLASS + ' > td:first-child {',
-                '    box-shadow: inset 5px 0 0 #f59e0b !important;',
-                '}',
+                '#tracklist button.' + CHIP_CLASS + ' { white-space: nowrap; flex: none; margin-left: 4px; }',
+                '#mb-toolbox-remove-remixers[hidden] { display: none; }',
             ].join('\n');
             document.head.appendChild(style);
         }
@@ -2783,19 +2778,44 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }
         }
 
+        // Beside "Edit" in the artist column: "Remove <remixer>".
+        function showChips(track, issue) {
+            const row = trackRow(track);
+            const edit = row?.querySelector('td.artist button.open-ac');
+            if (!edit) return;
+            const names = unwrap(unwrap(track.artistCredit)?.names) || [];
+            const wanted = issue?.removable
+                ? issue.indexes.map(index => ({ index, label: 'Remove ' + creditedNames(names[index])[0] }))
+                : [];
+            const shown = [...row.querySelectorAll('button.' + CHIP_CLASS)];
+            if (shown.map(chip => chip.textContent).join('\n') === wanted.map(item => item.label).join('\n')) return;
+            shown.forEach(chip => chip.remove());
+            for (const { index, label } of wanted) {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = CHIP_CLASS;
+                chip.textContent = label;
+                chip.addEventListener('click', () => removeFrom(track, [index]));
+                edit.before(chip);
+            }
+        }
+
+        function removeFrom(track, indexes) {
+            const next = rebuildArtistCreditWithoutIndexes(track.artistCredit, indexes);
+            if (!next || typeof track.artistCredit !== 'function') return;
+            track.artistCredit(next);
+            appendEditNote();
+            scheduleScan(0);
+        }
+
         function ensurePanel(issues) {
             const tracklist = document.getElementById('tracklist');
             if (!tracklist) return null;
 
             let button = document.getElementById(BUTTON_ID);
+            const removable = issues.filter(item => item.removable).length;
 
-            if (!issues.length) {
-                button?.remove();
-                document.getElementById(STATUS_ID)?.remove();
-                return null;
-            }
-
-            if (!button) {
+            if (!button && removable) {
                 const parsers = document.querySelectorAll('#tracklist .open-track-parser');
                 const tools = parsers[parsers.length - 1]?.parentElement;
                 if (!tools) return null;
@@ -2814,26 +2834,10 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 tools.append(' ', button, status);
             }
 
-            const removable = issues.filter(item => item.removable).length;
-            const totalParts = issues.reduce(
-                (sum, item) => sum + item.indexes.length,
-                0
-            );
-
             if (button) {
-                button.disabled = running || removable === 0;
-                button.title =
-                    totalParts + ' remixer artist-credit part(s) detected across ' +
-                    issues.length + ' track(s).';
-            }
-
-            if (!running) {
-                // Says what the marks on the rows mean.
-                const manual = issues.length - removable;
-                setStatus([
-                    removable && 'Red mark: remixer in the artist credit (' + removable + ')',
-                    manual && 'Orange mark: only remixers credited, fix by hand (' + manual + ')',
-                ].filter(Boolean).join(' | '));
+                button.hidden = !removable;
+                button.disabled = running;
+                if (removable) setStatus('');
             }
 
             return button;
@@ -2864,17 +2868,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     issues.map(item => [item.track, item])
                 );
 
-                for (const track of tracks) {
-                    const row = trackRow(track);
-                    if (!row) continue;
-
-                    const issue = issueByTrack.get(track);
-                    row.classList.toggle(ROW_CLASS, Boolean(issue));
-                    row.classList.toggle(
-                        ALL_REMIXERS_CLASS,
-                        Boolean(issue && !issue.removable)
-                    );
-                }
+                for (const track of tracks) showChips(track, issueByTrack.get(track));
 
                 ensurePanel(issues);
                 return issues;
@@ -2975,24 +2969,20 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
             const button = document.getElementById(BUTTON_ID);
             if (button) button.disabled = true;
-            setStatus('Removing detected remixer credits...');
 
             try {
                 const issues = currentIssues();
                 let changedTracks = 0;
                 let removedParts = 0;
-                let skippedTracks = 0;
 
                 for (const issue of issues) {
                     if (!issue.removable) {
-                        skippedTracks++;
                         continue;
                     }
 
                     if (
                         typeof issue.track.artistCredit !== 'function'
                     ) {
-                        skippedTracks++;
                         continue;
                     }
 
@@ -3003,7 +2993,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                         );
 
                     if (!nextCredit) {
-                        skippedTracks++;
                         continue;
                     }
 
@@ -3014,28 +3003,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
                 if (changedTracks) appendEditNote();
 
-                const parts = [];
-                if (removedParts) {
-                    parts.push(
-                        removedParts +
-                        ' remixer credit(s) removed from ' +
-                        changedTracks +
-                        ' track(s)'
-                    );
-                }
-                if (skippedTracks) {
-                    parts.push(
-                        skippedTracks +
-                        ' track(s) skipped because removing every artist would leave an empty credit'
-                    );
-                }
-
-                setStatus(
-                    parts.length
-                        ? parts.join(' | ')
-                        : 'No removable remixer credits found.',
-                    removedParts ? 'ok' : ''
-                );
+                setStatus(removedParts ? removedParts + ' removed' : '', 'ok');
             } catch (error) {
                 console.error(
                     '[MusicBrainz ToolBox] Remove remixers failed:',
@@ -27766,7 +27734,7 @@ const mbtbTicks = (() => {
             background: transparent; border: 1px solid #999; border-radius: 2px; }
         td.mbtb-isrc input.mbtb-isrc-new { display: block; margin: 0; }
         input.mbtb-isrc-new.mbtb-new { border-color: #2a2; border-width: 2px; }
-        input.mbtb-isrc-new.mbtb-bad { border-color: #e53935; border-width: 2px; }
+        input.mbtb-isrc-new.mbtb-bad { border-color: #d98200; border-width: 2px; }
         input.mbtb-isrc-new.mbtb-old { opacity: .5; }
         .mbtb-inline input.mbtb-app { width: 8em; margin-right: 0; font-size: 12px; }
         .mbtb-isrc-go { font-weight: normal; white-space: nowrap; }
@@ -27864,7 +27832,7 @@ const mbtbTicks = (() => {
             perRecording.set(track.gid, entry);
         });
         plan = [...perRecording];
-        isrcTool.setStatus([plan.length && 'green box = not sent yet', already && `${already} already there`,
+        isrcTool.setStatus([already && `${already} already there`,
             spare && `${spare} too many`].filter(Boolean).join(', '));
         mbtbWord(submit, plan.length ? `Submit ${plan.length} ISRC${plan.length > 1 ? 's' : ''}` : 'Submit');
         submit.disabled = !plan.length;
