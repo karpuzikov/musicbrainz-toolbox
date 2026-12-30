@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.303
+// @version      1.0.304
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27790,6 +27790,18 @@ const mbtbTicks = (() => {
                 const isrc = clean(mark.value);
                 if (isrc) typed.set(at, isrc); else typed.delete(at);
                 assign();
+            });
+            // A pasted list fills this track and the ones below it, in order.
+            mark.addEventListener('paste', event => {
+                const codes = event.clipboardData.getData('text').toUpperCase().replace(/-/g, '')
+                    .match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g);
+                if (!codes) return;
+                event.preventDefault();
+                const fit = codes.slice(0, tracks.length - at);
+                fit.forEach((isrc, n) => typed.set(at + n, isrc));
+                mark.value = fit[0];
+                assign();
+                if (codes.length > fit.length) isrcTool.setStatus(`${codes.length - fit.length} too many`, 'bad');
             });
             marks.set(at, mark);
             const cell = row.querySelector(':scope > td.mbtb-isrc');
