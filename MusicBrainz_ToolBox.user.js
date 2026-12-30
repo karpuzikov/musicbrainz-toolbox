@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.320
+// @version      1.0.321
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28138,15 +28138,22 @@ const mbtbTicks = (() => {
 // medium's "Title" heading only when a title has one.
 (() => {
     if (!MBTB_ON_MB || !/^\/release(?:\/add|\/[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
-    const LABEL = '(?:original mix|album version|(?:explicit|clean)(?: (?:version|mix))?)';
+    const LABEL = '(original mix|album version|(?:explicit|clean)(?: (?:version|mix))?)';
     // In brackets anywhere, or after a dash at the end of the title.
     const JUNK = new RegExp(`\\s*[([]\\s*${LABEL}\\s*[)\\]]|\\s+[-–—]\\s+${LABEL}(?=\\s*(?:[([]|$))`, 'gi');
     const cleaned = title => title.replace(JUNK, '').trim() || title;
     const dirty = fieldset => [...fieldset.querySelectorAll('input.track-name')]
         .filter(input => cleaned(input.value) !== input.value);
+    // The labels taken off so far, on any medium: the note names only these.
+    const NAMES = ['Original Mix', 'album version', 'explicit', 'clean'];
+    const taken = new Set();
     function clean(fieldset, status) {
         const inputs = dirty(fieldset);
         for (const input of inputs) {
+            for (const match of input.value.matchAll(JUNK)) {
+                const label = (match[1] || match[2]).toLowerCase();
+                taken.add(NAMES.find(name => label.startsWith(name.toLowerCase())));
+            }
             input.value = cleaned(input.value);
             // The editor reads the field on these.
             input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -28154,7 +28161,11 @@ const mbtbTicks = (() => {
         }
         const note = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).MB?._releaseEditor?.rootField?.editNote;
         if (inputs.length && typeof note === 'function') {
-            note(mbtbNote(note(), 'Changed: removed "Original Mix", "album version", "explicit" and "clean" labels from track titles', MBTB_SCRIPT_URL));
+            const names = NAMES.filter(name => taken.has(name)).map(name => `"${name}"`);
+            const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+            // One line for all mediums: the earlier one is replaced.
+            const before = String(note() || '').replace(/^Changed: removed .* from track titles\n*/m, '');
+            note(mbtbNote(before, `Changed: removed ${list} from track titles`, MBTB_SCRIPT_URL));
         }
         status.textContent = `${inputs.length} title${inputs.length === 1 ? '' : 's'} cleaned`;
         show();
