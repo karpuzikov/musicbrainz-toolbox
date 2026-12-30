@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.313
+// @version      1.0.314
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -4213,7 +4213,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
         // "Copy" in the heading of the column it fills, for that disc.
         function insertButtons() {
-            document.querySelectorAll('#tracklist fieldset.advanced-medium').forEach((fieldset, index) => {
+            document.querySelectorAll('#tracklist fieldset.advanced-medium').forEach(fieldset => {
                 for (const [column, id, copy, title] of [
                     ['title', TITLE_BUTTON_ID, copyRecordingTitles, 'Copy the linked recordings\' titles to these tracks'],
                     ['artist', ARTIST_BUTTON_ID, copyRecordingArtistCredits, 'Copy the linked recordings\' artist credits to these tracks'],
@@ -4223,7 +4223,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     const status = mbtbEl('span', { className: 'mbtb-copy-status', role: 'status',
                         style: 'margin-left:.4em;font-weight:normal;font-size:11px' });
                     const button = mbtbIconButton('copy', 'Copy', title,
-                        () => { statusElement = status; copy(index); }, 'mbtb-copy');
+                        () => { statusElement = status; copy([...document.querySelectorAll('#tracklist fieldset.advanced-medium')].indexOf(fieldset)); }, 'mbtb-copy');
                     button.dataset.id = id;
                     head.append(button, status);
                 }
