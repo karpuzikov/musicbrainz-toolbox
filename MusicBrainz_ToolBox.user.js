@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.298
+// @version      1.0.299
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9193,7 +9193,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 }
                 entries.push({ recording, tags: null, seconds: 0 });
             }
-            if (!entries.some(entry => entry.recording)) { say(`0 of ${codes.length} found, nothing changed`); return; }
+            if (!entries.some(entry => entry.recording)) { say(`0 of ${codes.length} found, nothing changed`); return 0; }
             const tracks = medium.tracks();
             // A written tracklist keeps its titles, artists and lengths: only the recordings change.
             if (tracks.length === codes.length && tracks.some(track => String(track.name() || '').trim())) {
@@ -9209,11 +9209,12 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     appendNoteIfPossible();
                 }
                 say(`Done: ${linked} of ${codes.length} linked`);
-                return;
+                return linked;
             }
             const result = await fillTracks(medium, entries,
                 'Filled the tracklist from existing recordings found by ISRC, using Recording Matcher.');
             say(`Done: ${result.linked} of ${codes.length} found`);
+            return result.linked;
         }
 
         // Match by ISRC on the Tracklist tab: a pasted list of ISRCs, one per track in order.
@@ -9384,7 +9385,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         // ---- The same two ways inside the "Add medium" window: extra tabs next to
         // Manual entry / Existing medium / CD stub import. They fill the new medium;
         // the window's own "Add medium" button then adds it (pressed by itself
-        // when every file was read). Short names: five tabs must fit one row.
+        // when every file was read, or when any ISRC found its recording). Short names: five tabs must fit one row.
         function addMediumTabs() {
             const dialog = document.getElementById('add-medium-dialog');
             const $ = PAGE_WINDOW.jQuery;
@@ -9457,7 +9458,12 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             lookup.addEventListener('click', async () => {
                 const codes = codesBox.value.toUpperCase().replace(/-/g, '').match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || [];
                 if (!codes.length) { isrcStatus.textContent = 'No ISRCs found in the text.'; return; }
-                await guard(lookup, isrcStatus, () => matchIsrcs(target(), codes, say(isrcStatus)));
+                const medium = target();
+                let found = 0;
+                await guard(lookup, isrcStatus, async () => { found = await matchIsrcs(medium, codes, say(isrcStatus)); });
+                if (found && target() === medium && $(dialog).dialog('isOpen')) {
+                    dialog.querySelector('[data-click="addMedium"]')?.click();
+                }
             });
             $(dialog).tabs('refresh');
             // Like the editor's own tabs: the window asks the tab's model for its result.
