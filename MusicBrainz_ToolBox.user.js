@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.296
+// @version      1.0.297
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27146,7 +27146,8 @@ const mbtbMixed = (() => {
 // ---------------------------------------------------------------------------
 // Duplicate recordings: on an artist's recordings page, "Find duplicates" looks
 // for recordings with the same title, a shared AcoustID or a shared ISRC and a
-// length within 7 seconds. Then it checks what speaks against a merge: release
+// length within 7 seconds (of every other one in the group). DJ-mix recordings
+// are never listed. Then it checks what speaks against a merge: release
 // groups with conflicting secondary types (Live, DJ-mix, Remix, Demo...) and
 // words in the disambiguations (live, demo, explicit, clean, another version...).
 // Nothing is changed; "Queue merge" puts a group into MusicBrainz's merge queue.
@@ -27234,6 +27235,13 @@ const mbtbMixed = (() => {
                 }
             }
         }
+        // A DJ-mix recording is not eligible for merging: said so by its
+        // disambiguation, or it is only on DJ-mix releases.
+        for (const recording of recordings) {
+            const kinds = recording.releases.map(id => groups.get(id)).filter(Boolean);
+            recording.mix = /\bdj.?mix\b/i.test(recording.comment)
+                || (kinds.length > 0 && kinds.every(group => (group['secondary-types'] || []).includes('DJ-mix')));
+        }
         const prints = await acoustids(recordings.map(recording => recording.id), text => tool.setStatus(`Reading ${text}...`));
         tool.setStatus('Comparing...');
 
@@ -27254,6 +27262,7 @@ const mbtbMixed = (() => {
             if (a === b) return;
             const [x, y] = a < b ? [a, b] : [b, a];
             const left = recordings[x], right = recordings[y];
+            if (left.mix || right.mix) return;
             // Lengths decide; a title alone is not enough when a length is missing.
             if (left.length && right.length ? Math.abs(left.length - right.length) > MAX_DIFF : reason === 'title') return;
             const key = `${x}:${y}`;
@@ -27313,34 +27322,38 @@ const mbtbMixed = (() => {
             return found;
         };
 
-        // A group holds only recordings with nothing against any two of them:
-        // joining everything that matches chains all versions of a song into
-        // one. Matches by AcoustID or ISRC go first.
+        // In a group every length is within 7 s of every other one, not only of
+        // the one it matched: otherwise matches chain 3:01 to 3:17. A likely
+        // group also has nothing against any two of its recordings. Matches by
+        // AcoustID or ISRC go first, then the closest lengths.
+        const apart = ({ x, y }) => Math.abs(recordings[x].length - recordings[y].length);
         const links = [...pairs].map(([key, reasons]) => {
             const [x, y] = key.split(':').map(Number);
             return { x, y, reasons, strong: reasons.has('AcoustID') || reasons.has('ISRC'), bad: conflicts(recordings[x], recordings[y]) };
-        }).sort((a, b) => b.strong - a.strong || b.reasons.size - a.reasons.size);
-        const clusterOf = recordings.map((_, at) => [at]);
-        for (const { x, y, bad } of links) {
-            const a = clusterOf[x], b = clusterOf[y];
-            if (a === b || bad.length || a.some(i => b.some(j => conflicts(recordings[i], recordings[j]).length))) continue;
-            a.push(...b);
-            for (const at of b) clusterOf[at] = a;
-        }
-        const result = [...new Set(clusterOf)].filter(list => list.length > 1).map(list => ({ list, why: [],
-            reasons: [...new Set(links.filter(link => clusterOf[link.x] === clusterOf[link.y] && clusterOf[link.x] === list)
-                .flatMap(link => [...link.reasons]))] }));
+        }).sort((a, b) => b.strong - a.strong || b.reasons.size - a.reasons.size || apart(a) - apart(b));
+        const near = list => {
+            const lengths = list.map(at => recordings[at].length).filter(Boolean);
+            return !lengths.length || Math.max(...lengths) - Math.min(...lengths) <= MAX_DIFF;
+        };
+        const cluster = (own, allows) => {
+            const clusterOf = recordings.map((_, at) => [at]);
+            for (const { x, y } of own) {
+                const a = clusterOf[x], b = clusterOf[y];
+                if (a === b || !near([...a, ...b]) || !allows(a, b)) continue;
+                a.push(...b);
+                for (const at of b) clusterOf[at] = a;
+            }
+            return [...new Set(clusterOf)].filter(list => list.length > 1).map(list => ({ list: list.sort((a, b) => a - b),
+                links: own.filter(link => list.includes(link.x) && list.includes(link.y)) }));
+        };
+        const reasonsOf = own => [...new Set(own.flatMap(link => [...link.reasons]))];
+        const result = cluster(links.filter(link => !link.bad.length),
+            (a, b) => !a.some(i => b.some(j => conflicts(recordings[i], recordings[j]).length)))
+            .map(group => ({ list: group.list, why: [], reasons: reasonsOf(group.links) }));
         // The same audio or ISRC although something speaks against a merge is
         // worth a look; a mere title between two versions is not.
-        const parent = recordings.map((_, at) => at);
-        const find = at => { while (parent[at] !== at) { parent[at] = parent[parent[at]]; at = parent[at]; } return at; };
-        const doubtful = links.filter(link => link.strong && link.bad.length);
-        for (const { x, y } of doubtful) parent[find(x)] = find(y);
-        for (const root of new Set(doubtful.map(link => find(link.x)))) {
-            const own = doubtful.filter(link => find(link.x) === root);
-            result.push({ list: [...new Set(own.flatMap(link => [link.x, link.y]))].sort((a, b) => a - b),
-                reasons: [...new Set(own.flatMap(link => [...link.reasons]))],
-                why: [...new Set(own.flatMap(link => link.bad))] });
+        for (const group of cluster(links.filter(link => link.strong && link.bad.length), () => true)) {
+            result.push({ list: group.list, reasons: reasonsOf(group.links), why: [...new Set(group.links.flatMap(link => link.bad))] });
         }
         show(recordings, groups, prints, result, left.size);
     }
