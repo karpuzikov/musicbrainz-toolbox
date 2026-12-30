@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.304
+// @version      1.0.305
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27672,7 +27672,10 @@ const mbtbTicks = (() => {
         td.mbtb-isrc input.mbtb-isrc-new { display: block; margin: 0; }
         input.mbtb-isrc-new.mbtb-new { border-color: #2a2; border-width: 2px; }
         input.mbtb-isrc-new.mbtb-bad { border-color: #e53935; border-width: 2px; }
-        input.mbtb-isrc-new.mbtb-old { opacity: .5; }`;
+        input.mbtb-isrc-new.mbtb-old { opacity: .5; }
+        .mbtb-isrc-go { font-weight: normal; white-space: nowrap; }
+        .mbtb-isrc-go .styled-button { float: none; font-size: 12px; padding: 1px 8px; margin: 0; }
+        .mbtb-isrc-go .styled-button[hidden] { display: none; }`;
     document.head.append(style);
 
     let tracks = null; // flat list: { medium, position, title, gid, isrcs }
@@ -27769,14 +27772,40 @@ const mbtbTicks = (() => {
             spare && `${spare} too many`].filter(Boolean).join(', '));
         mbtbWord(submit, plan.length ? `Submit ${plan.length} ISRC${plan.length > 1 ? 's' : ''}` : 'Submit');
         submit.disabled = !plan.length;
+        mediumButtons();
     }
-    field.addEventListener('input', () => tracks && assign());
+    field.addEventListener('input', () => { pressed = false; if (tracks) assign(); });
 
     function hide() {
         stop?.();
         stop = null;
         marks.forEach(mark => mark.remove());
         marks.clear();
+        document.querySelectorAll('.mbtb-isrc-go').forEach(go => go.remove());
+    }
+
+    // The button by "Tracklist" scrolls out of sight: each medium with new
+    // ISRCs gets one in its column headings, with the progress beside it.
+    let pressed = false;
+    function mediumButtons() {
+        const status = isrcTool.panel.querySelector('.mbtb-status');
+        for (const table of document.querySelectorAll('#content table.tbl.medium')) {
+            const cell = table.querySelector('tr.subh > th.mbtb-isrc') || table.querySelector('tr.subh > th:nth-child(2)');
+            if (!cell) continue;
+            let go = cell.querySelector(':scope > .mbtb-isrc-go');
+            const waiting = Boolean(table.querySelector('input.mbtb-isrc-new.mbtb-new'));
+            if (!go) {
+                if (!waiting) continue;
+                const button = mbtbFormButton('Submit', 'Submit all the new ISRCs', () => submit.click());
+                go = mbtbEl('span', { className: 'mbtb-isrc-go' }, ' ', button, ' ', mbtbEl('span', { role: 'status' }));
+                cell.append(go);
+            }
+            const button = go.querySelector('button'), note = go.querySelector('[role="status"]');
+            button.hidden = busy || !plan.length || !waiting;
+            mbtbWord(button, `Submit ${plan.length}`);
+            const text = pressed ? status.textContent : '';
+            if (note.textContent !== text) note.textContent = text;
+        }
     }
 
     function show() {
@@ -27888,6 +27917,10 @@ const mbtbTicks = (() => {
         busy = true;
         field.disabled = true;
         submit.disabled = true;
+        pressed = true;
+        const follow = new MutationObserver(mediumButtons);
+        follow.observe(isrcTool.panel.querySelector('.mbtb-status'), { childList: true });
+        mediumButtons();
         const note = mbtbNote(query.get('edit-note') || '', 'Added: the ISRCs', SCRIPT);
         let done = 0;
         const failed = [];
@@ -27913,6 +27946,8 @@ const mbtbTicks = (() => {
             + (failed.length ? `; not sent: ${failed.join('; ')}` : ''), failed.length ? 'bad' : 'ok');
         field.disabled = false;
         busy = false;
+        follow.disconnect();
+        mediumButtons();
     });
 
     if (seeded || query.toString().match(/isrc\d/i)) isrcTool.open();
