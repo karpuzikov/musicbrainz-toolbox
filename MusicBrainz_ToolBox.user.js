@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.312
+// @version      1.0.313
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28144,7 +28144,7 @@ const mbtbTicks = (() => {
             if (!holder) {
                 const status = mbtbEl('span', { role: 'status', style: 'margin-left:.4em;font-weight:normal;font-size:11px' });
                 const button = mbtbEl('button', { type: 'button', className: 'styled-button mbtb-mini',
-                    title: 'Removes (Original Mix), (album version), explicit and clean from this medium’s track titles' }, 'Clean up');
+                    title: 'Removes (Original Mix), (album version), explicit and clean from this medium’s track titles' }, 'Clean up titles');
                 button.addEventListener('click', () => clean(fieldset, status));
                 holder = mbtbEl('span', { className: 'mbtb-clean' }, button, status);
                 head.append(holder);
