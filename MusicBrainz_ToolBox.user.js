@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.319
+// @version      1.0.320
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -29799,22 +29799,24 @@ const mbtbTicks = (() => {
             mbtbEl('a', { href: `/release/${target}/cover-art` }, 'the target'), '.');
     }
 
-    async function drop(selected, status, note) {
-        let removed = 0;
+    // what: the reason given instead of the one naming the image and release.
+    async function drop(selected, status, note, what) {
+        let removed = 0, pending = 0;
         for (const [i, box] of selected.entries()) {
             const id = artId(box);
             status.textContent = `Removing ${i + 1}/${selected.length}…`;
             try {
-                const entered = await remove(id, `Removed this cover art (image ${id}) from ${releaseUrl(source)}/cover-art.`, note);
+                const entered = await remove(id, what || `Removed this cover art (image ${id}) from ${releaseUrl(source)}/cover-art.`, note);
                 box.querySelector('.mbtb-move-pick').checked = false;
                 mark(box, true, entered ? 'Removal edit entered' : 'Removal already pending');
-                removed++;
+                if (entered) removed++; else pending++;
             } catch (error) {
                 console.warn('[MusicBrainz ToolBox] cover art not removed', id, error);
                 mark(box, false, error.message);
             }
         }
-        status.textContent = `Removal entered for ${removed}/${selected.length}.`;
+        status.textContent = `Removal entered for ${removed}/${selected.length}`
+            + (pending ? `; ${pending} already pending.` : '.');
     }
 
     function build(heading) {
@@ -29840,7 +29842,7 @@ const mbtbTicks = (() => {
             if (target === source.toLowerCase()) { status.textContent = 'That is this release.'; return; }
             if (!selected.length) { status.textContent = 'Tick the images to move.'; return; }
             busy = true;
-            button.disabled = removeButton.disabled = true;
+            button.disabled = removeButton.disabled = boiuButton.disabled = true;
             try {
                 const want = `${target} ${selected.map(artId).join()}`;
                 if (armed !== want) {
@@ -29861,7 +29863,7 @@ const mbtbTicks = (() => {
                 status.textContent = error.message;
             } finally {
                 busy = false;
-                button.disabled = removeButton.disabled = false;
+                button.disabled = removeButton.disabled = boiuButton.disabled = false;
             }
         });
         const removeButton = mbtbIconButton('delete', 'Remove', 'Remove the ticked images from this release', async () => {
@@ -29882,18 +29884,43 @@ const mbtbTicks = (() => {
             }
             disarm();
             busy = true;
-            button.disabled = removeButton.disabled = true;
+            button.disabled = removeButton.disabled = boiuButton.disabled = true;
             try {
                 await drop(selected, status, why.value.trim());
             } finally {
                 busy = false;
-                button.disabled = removeButton.disabled = false;
+                button.disabled = removeButton.disabled = boiuButton.disabled = false;
+            }
+        });
+        // The "BOIU" of each image, for all ticked ones: same edit note.
+        const boiuButton = mbtbIconButton('delete', 'BOIU', 'Remove the ticked images: a better one is uploaded', async () => {
+            if (busy) return;
+            const selected = chosen();
+            if (!selected.length) { status.textContent = 'Tick the images to remove.'; return; }
+            const want = `boiu ${selected.map(artId).join()}`;
+            if (armed !== want) {
+                disarm();
+                armed = want;
+                mbtbWord(boiuButton, `BOIU ${selected.length}?`);
+                input.hidden = button.hidden = true;
+                status.textContent = 'press again';
+                return;
+            }
+            disarm();
+            busy = true;
+            button.disabled = removeButton.disabled = boiuButton.disabled = true;
+            try {
+                await drop(selected, status, '', 'Removed this cover art: a better one is uploaded.');
+            } finally {
+                busy = false;
+                button.disabled = removeButton.disabled = boiuButton.disabled = false;
             }
         });
         function disarm() {
             armed = '';
             mbtbWord(button, 'Move');
             mbtbWord(removeButton, 'Remove');
+            mbtbWord(boiuButton, 'BOIU');
             why.hidden = true;
             input.hidden = button.hidden = false;
         }
@@ -29903,7 +29930,7 @@ const mbtbTicks = (() => {
         });
         input.addEventListener('input', () => { disarm(); status.textContent = ''; });
         heading.append(mbtbEl('span', { className: 'mbtb-move-art' },
-            mbtbEl('label', {}, all, ' All'), removeButton, why, input, button, status));
+            mbtbEl('label', {}, all, ' All'), removeButton, boiuButton, why, input, button, status));
     }
 
     function attach() {
