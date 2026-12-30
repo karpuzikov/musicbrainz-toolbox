@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.300
+// @version      1.0.301
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -150,6 +150,8 @@ if (!/(?:^|[.])(?:beatport|bptoptracker)[.]com$/i.test(location.hostname)) {
 
 // Adds "what this action did" to an edit note, with the script link once.
 function mbtbNote(current, what, url) {
+    // Something not created yet has nothing to have "changed".
+    if (/^Changed: /.test(what) && /\/(?:add|create)\/?$/.test(location.pathname)) return String(current || '');
     const note = String(current || '').trimEnd();
     if (note.includes(what)) return note;
     // "Script:" lines always close the note: the new text goes above them.
