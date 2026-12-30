@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.315
+// @version      1.0.316
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2758,7 +2758,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const style = document.createElement('style');
             style.id = STYLE_ID;
             style.textContent = [
-                '#tracklist button.' + CHIP_CLASS + ' { white-space: nowrap; margin-left: .4em; vertical-align: middle; }',
+                '#tracklist button.' + CHIP_CLASS + ' { white-space: nowrap; flex: none; float: none; margin: 0; padding: 0 1em; }',
                 '#mb-toolbox-remove-remixers[hidden] { display: none; }',
             ].join('\n');
             document.head.appendChild(style);
@@ -2780,8 +2780,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         // Beside "Edit" in the artist column: "Remove <remixer>".
         function showChips(track, issue) {
             const row = trackRow(track);
-            const field = row?.querySelector('td.artist button.open-ac')?.closest('.autocomplete2');
-            if (!field) return;
+            let after = row?.querySelector('td.artist button.open-ac');
+            if (!after) return;
             const names = unwrap(unwrap(track.artistCredit)?.names) || [];
             const wanted = issue?.removable
                 ? issue.indexes.map(index => ({ index, label: 'Remove ' + creditedNames(names[index])[0] }))
@@ -2792,10 +2792,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             for (const { index, label } of wanted) {
                 const chip = document.createElement('button');
                 chip.type = 'button';
-                chip.className = CHIP_CLASS;
+                chip.className = CHIP_CLASS + ' styled-button'; // the site's look, as on "Edit"
                 chip.textContent = label;
                 chip.addEventListener('click', () => removeFrom(track, [index]));
-                field.after(chip);
+                after.after(chip);
+                after = chip;
             }
         }
 
@@ -3099,12 +3100,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                    field, every field of that column is the same width. */
                 html:not(.mbtb-no-recording-title) #release-editor table:has(td.title > .mb-tvr-diff) input.track-name { display: inline-block; width: var(--mbtb-title, 20em) !important; vertical-align: middle; }
                 html:not(.mbtb-no-recording-artist) #release-editor table:has(td.artist > .mb-tvr-diff) td.artist,
-                #release-editor table:has(td.artist > .mb-toolbox-remove-remixer) td.artist { min-width: 34em; white-space: nowrap; }
+                #release-editor table:has(td.artist .mb-toolbox-remove-remixer) td.artist { min-width: 34em; white-space: nowrap; }
                 html:not(.mbtb-no-recording-artist) #release-editor table:has(td.artist > .mb-tvr-diff) td.artist > .autocomplete2,
-                #release-editor table:has(td.artist > .mb-toolbox-remove-remixer) td.artist > .autocomplete2 { display: inline-block; width: var(--mbtb-artist, 55%) !important; vertical-align: middle; }
+                #release-editor table:has(td.artist .mb-toolbox-remove-remixer) td.artist > .autocomplete2 { display: inline-block; width: auto !important; vertical-align: middle; }
+                html:not(.mbtb-no-recording-artist) #release-editor table:has(td.artist > .mb-tvr-diff) td.artist > .autocomplete2 input,
+                #release-editor table:has(td.artist .mb-toolbox-remove-remixer) td.artist > .autocomplete2 input { flex: none; width: var(--mbtb-artist, 25em) !important; }
                 /* The remixer buttons are a column of their own, so what follows stays in line. */
-                #release-editor table td.artist > .mb-toolbox-remove-remixer { width: var(--mbtb-chip, auto); }
-                #release-editor table:has(td.artist > .mb-toolbox-remove-remixer) td.artist:not(:has(> .mb-toolbox-remove-remixer)) > .mb-tvr-diff { margin-left: calc(var(--mbtb-chip, 0px) + .8em); }
+                #release-editor table td.artist button.mb-toolbox-remove-remixer { width: var(--mbtb-chip, auto); }
+                #release-editor table:has(td.artist .mb-toolbox-remove-remixer) td.artist:not(:has(.mb-toolbox-remove-remixer)) > .mb-tvr-diff { margin-left: calc(var(--mbtb-chip, 0px) + .8em); }
                 #release-editor td.${HAS_DIFF} > .mb-tvr-diff { display: inline-flex; margin-left: .4em; vertical-align: middle; }
                 /* Switched off in the column heading. */
                 html.mbtb-no-recording-title #release-editor td.title > .mb-tvr-diff,
@@ -3507,11 +3510,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     const width = widest ? `${Math.max(Math.ceil(widest) + padding, least)}px` : '';
                     if (table.style.getPropertyValue(name) !== width) table.style.setProperty(name, width);
                 }
-                // The artist field: its longest credit, plus its Search and Edit buttons.
+                // The artist field: as wide as its longest credit.
                 let artist = 0;
                 for (const box of table.querySelectorAll('td.artist > .autocomplete2')) {
                     const input = box.querySelector('input');
-                    if (input) artist = Math.max(artist, textWidth(input, input.value) + box.offsetWidth - input.offsetWidth);
+                    if (input) artist = Math.max(artist, textWidth(input, input.value));
                 }
                 const width = artist ? `${Math.ceil(artist) + 20}px` : '';
                 if (table.style.getPropertyValue('--mbtb-artist') !== width) table.style.setProperty('--mbtb-artist', width);
