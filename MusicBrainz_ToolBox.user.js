@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.305
+// @version      1.0.306
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27951,6 +27951,54 @@ const mbtbTicks = (() => {
     });
 
     if (seeded || query.toString().match(/isrc\d/i)) isrcTool.open();
+})();
+
+// ---------------------------------------------------------------------------
+// Clean titles: release editor; takes store labels such as "(Original Mix)" or
+// "[Explicit]" off the track titles of a medium. The button shows beside the
+// medium's other tracklist buttons only when a title has one.
+(() => {
+    if (!MBTB_ON_MB || !/^\/release(?:\/add|\/[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
+    const LABEL = '(?:original mix|album version|(?:explicit|clean)(?: (?:version|mix))?)';
+    // In brackets anywhere, or after a dash at the end of the title.
+    const JUNK = new RegExp(`\\s*[([]\\s*${LABEL}\\s*[)\\]]|\\s+[-–—]\\s+${LABEL}(?=\\s*(?:[([]|$))`, 'gi');
+    const cleaned = title => title.replace(JUNK, '').trim() || title;
+    const dirty = fieldset => [...fieldset.querySelectorAll('input.track-name')]
+        .filter(input => cleaned(input.value) !== input.value);
+    function clean(fieldset, status) {
+        const inputs = dirty(fieldset);
+        for (const input of inputs) {
+            input.value = cleaned(input.value);
+            // The editor reads the field on these.
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const note = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).MB?._releaseEditor?.rootField?.editNote;
+        if (inputs.length && typeof note === 'function') {
+            note(mbtbNote(note(), 'Changed: removed "Original Mix", "album version", "explicit" and "clean" labels from track titles', MBTB_SCRIPT_URL));
+        }
+        status.textContent = `${inputs.length} title${inputs.length === 1 ? '' : 's'} cleaned`;
+        show();
+    }
+    function show() {
+        for (const fieldset of document.querySelectorAll('fieldset.advanced-medium')) {
+            const buttons = fieldset.querySelector('.buttons');
+            if (!buttons) continue;
+            let holder = buttons.querySelector('.mbtb-clean');
+            if (!holder) {
+                const status = mbtbEl('span', { role: 'status' });
+                const button = mbtbEl('button', { type: 'button',
+                    title: 'Removes (Original Mix), (album version), explicit and clean from this medium’s track titles' }, 'Clean titles');
+                button.addEventListener('click', () => clean(fieldset, status));
+                holder = mbtbEl('span', { className: 'mbtb-clean' }, ' ', button, ' ', status);
+                buttons.append(holder);
+            }
+            const button = holder.querySelector('button'), hidden = !dirty(fieldset).length;
+            if (button.hidden !== hidden) button.hidden = hidden;
+        }
+    }
+    // The editor fills titles without events, so they are looked at twice a second.
+    setInterval(show, 500);
 })();
 
 // ---------------------------------------------------------------------------
