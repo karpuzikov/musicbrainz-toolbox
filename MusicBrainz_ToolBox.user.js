@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.314
+// @version      1.0.315
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -3097,13 +3097,18 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 #release-editor tr.track td.icon, #release-editor tr.track td.reorder { white-space: nowrap; }
                 /* Columns stay straight: once one row of a medium has something beside its
                    field, every field of that column is the same width. */
-                #release-editor table:has(td.title > .mb-tvr-diff) input.track-name { display: inline-block; width: var(--mbtb-title, 20em) !important; vertical-align: middle; }
-                #release-editor table:has(td.artist > .mb-tvr-diff, td.artist > .mb-toolbox-remove-remixer) td.artist { min-width: 34em; white-space: nowrap; }
-                #release-editor table:has(td.artist > .mb-tvr-diff, td.artist > .mb-toolbox-remove-remixer) td.artist > .autocomplete2 { display: inline-block; width: var(--mbtb-artist, 55%) !important; vertical-align: middle; }
+                html:not(.mbtb-no-recording-title) #release-editor table:has(td.title > .mb-tvr-diff) input.track-name { display: inline-block; width: var(--mbtb-title, 20em) !important; vertical-align: middle; }
+                html:not(.mbtb-no-recording-artist) #release-editor table:has(td.artist > .mb-tvr-diff) td.artist,
+                #release-editor table:has(td.artist > .mb-toolbox-remove-remixer) td.artist { min-width: 34em; white-space: nowrap; }
+                html:not(.mbtb-no-recording-artist) #release-editor table:has(td.artist > .mb-tvr-diff) td.artist > .autocomplete2,
+                #release-editor table:has(td.artist > .mb-toolbox-remove-remixer) td.artist > .autocomplete2 { display: inline-block; width: var(--mbtb-artist, 55%) !important; vertical-align: middle; }
                 /* The remixer buttons are a column of their own, so what follows stays in line. */
                 #release-editor table td.artist > .mb-toolbox-remove-remixer { width: var(--mbtb-chip, auto); }
                 #release-editor table:has(td.artist > .mb-toolbox-remove-remixer) td.artist:not(:has(> .mb-toolbox-remove-remixer)) > .mb-tvr-diff { margin-left: calc(var(--mbtb-chip, 0px) + .8em); }
                 #release-editor td.${HAS_DIFF} > .mb-tvr-diff { display: inline-flex; margin-left: .4em; vertical-align: middle; }
+                /* Switched off in the column heading. */
+                html.mbtb-no-recording-title #release-editor td.title > .mb-tvr-diff,
+                html.mbtb-no-recording-artist #release-editor td.artist > .mb-tvr-diff { display: none !important; }
                 /* Only an extremely long value is shortened (full in its tooltip). */
                 #release-editor td.${HAS_DIFF} .mb-tvr-value { max-width: 34em; }`;
             document.head.append(style);
@@ -3443,26 +3448,50 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             measure.font = getComputedStyle(element).font;
             return measure.measureText(text).width;
         }
-        // "Recording" over the values of the linked recordings.
+        // "Recording title" and "Recording artist" head the linked recordings'
+        // values; each is a checkbox that shows or hides them, kept for next time.
+        const SHOWN_KEY = 'release-editor-recording-values';
+        const shown = { title: true, artist: true, ...GM_getValue(SHOWN_KEY, {}) };
+        const applyShown = () => {
+            for (const column of ['title', 'artist']) {
+                document.documentElement.classList.toggle(`mbtb-no-recording-${column}`, !shown[column]);
+            }
+        };
+        applyShown();
         function headRecordings(table) {
             for (const column of ['title', 'artist']) {
                 const head = table.querySelector(`th.${column}`);
                 if (!head) continue;
                 let label = head.querySelector('.mbtb-recording-head');
-                const value = table.querySelector(`td.${column} > .mb-tvr-diff .mb-tvr-value`);
-                if (!value) { label?.remove(); continue; }
-                // A table on a hidden tab has no places yet; it is measured when shown.
-                if (!value.offsetWidth) continue;
+                const diff = table.querySelector(`td.${column} > .mb-tvr-diff`);
+                if (!diff) { label?.remove(); continue; }
                 if (!label) {
-                    label = document.createElement('span');
+                    const box = document.createElement('input');
+                    box.type = 'checkbox';
+                    box.style.cssText = 'margin:0 4px 0 0;vertical-align:middle';
+                    box.addEventListener('change', () => {
+                        shown[column] = box.checked;
+                        GM_setValue(SHOWN_KEY, shown);
+                        applyShown();
+                        alignColumns();
+                    });
+                    label = document.createElement('label');
                     label.className = 'mbtb-recording-head';
-                    label.textContent = 'Recording';
+                    label.append(box, `Recording ${column}`);
                     label.style.cssText = 'position:absolute;top:50%;transform:translateY(-50%);white-space:nowrap';
                     head.style.position = 'relative';
                     head.append(label);
                 }
-                const left = `${Math.round(value.getBoundingClientRect().left - head.getBoundingClientRect().left)}px`;
-                if (label.style.left !== left) label.style.left = left;
+                label.querySelector('input').checked = shown[column];
+                // Over its values; with them hidden, at the far end of the heading.
+                if (!shown[column]) {
+                    label.style.left = 'auto';
+                    label.style.right = '6px';
+                } else if (diff.offsetWidth) {
+                    // A table on a hidden tab has no places yet; it is measured when shown.
+                    label.style.right = 'auto';
+                    label.style.left = `${Math.round(diff.getBoundingClientRect().left - head.getBoundingClientRect().left)}px`;
+                }
             }
         }
         const resized = new ResizeObserver(() => requestAnimationFrame(alignColumns));
