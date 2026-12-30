@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.299
+// @version      1.0.300
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2757,17 +2757,11 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const style = document.createElement('style');
             style.id = STYLE_ID;
             style.textContent = [
-                '#tracklist tr.' + ROW_CLASS + ' > td {',
-                '    background: #ffd7d7 !important;',
-                '}',
                 '#tracklist tr.' + ROW_CLASS + ' > td:first-child {',
-                '    box-shadow: inset 4px 0 0 #c62828 !important;',
-                '}',
-                '#tracklist tr.' + ALL_REMIXERS_CLASS + ' > td {',
-                '    background: #ffe8c2 !important;',
+                '    box-shadow: inset 5px 0 0 #e53935 !important;',
                 '}',
                 '#tracklist tr.' + ALL_REMIXERS_CLASS + ' > td:first-child {',
-                '    box-shadow: inset 4px 0 0 #d97706 !important;',
+                '    box-shadow: inset 5px 0 0 #f59e0b !important;',
                 '}',
             ].join('\n');
             document.head.appendChild(style);
@@ -2831,14 +2825,12 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             }
 
             if (!running) {
+                // Says what the marks on the rows mean.
                 const manual = issues.length - removable;
-                setStatus(
-                    totalParts + ' remixer credit(s) detected across ' +
-                    issues.length + ' track(s)' +
-                    (manual
-                        ? ' | ' + manual + ' track(s) need manual review'
-                        : '')
-                );
+                setStatus([
+                    removable && 'Red mark: remixer in the artist credit (' + removable + ')',
+                    manual && 'Orange mark: only remixers credited, fix by hand (' + manual + ')',
+                ].filter(Boolean).join(' | '));
             }
 
             return button;
