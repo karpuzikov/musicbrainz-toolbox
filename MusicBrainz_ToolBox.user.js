@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.341
+// @version      1.0.342
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -29832,22 +29832,38 @@ const mbtbTicks = (() => {
         for (const file of files) if (mbtbDiscImage.wanted(file.name)) found.push([file.webkitRelativePath || file.name, file]);
         return found;
     }
-    // Which file belongs to which track: in order when the counts and lengths agree, else by closest length.
-    function assign(tracks, prints) {
-        const lengths = tracks.map(track => (track.length || 0) / 1000);
-        if (prints.length === tracks.length && lengths.every((length, i) => !length || Math.abs(length - prints[i].duration) <= 10)) return prints;
-        const pairs = [];
-        lengths.forEach((length, row) => prints.forEach((print, file) => {
-            const off = Math.abs(length - print.duration);
-            if (length && off <= 5) pairs.push({ row, file, off });
-        }));
-        const result = [], used = new Set();
-        for (const { row, file, off } of pairs.sort((a, b) => a.off - b.off)) {
-            if (result[row] || used.has(file)) continue;
-            result[row] = prints[file];
-            used.add(file);
+    // Files are paired a whole medium at a time, never guessed: each folder (or
+    // disc image) has to fit one medium, or the whole release, track for track.
+    function pair(media, groups) {
+        // A rip may hold the hidden pregap track and the data tracks, or not.
+        const discs = media.map(medium => {
+            const tracks = medium.tracks || [], data = medium['data-tracks'] || [], gap = [medium.pregap].filter(Boolean);
+            return [tracks, [...tracks, ...data], [...gap, ...tracks], [...gap, ...tracks, ...data]];
+        });
+        const fits = (prints, tracks) => tracks.length === prints.length && tracks.some(track => track.length)
+            && tracks.every((track, i) => !track.length || Math.abs(track.length / 1000 - prints[i].duration) <= 10);
+        const fitting = (prints, variants) => variants.find(tracks => fits(prints, tracks));
+        const sizes = discs.map((disc, i) => `disc ${i + 1} has ${disc[0].length}`).join(', ');
+        // As many folders as media, each fitting the one at its place.
+        let chosen = groups.length === discs.length && groups.map((group, i) => fitting(group.prints, discs[i]));
+        if (!chosen || !chosen.every(Boolean)) {
+            const whole = [0, 1, 2, 3].map(v => discs.flatMap(disc => disc[v]));
+            chosen = groups.map(group => {
+                const options = [...discs, ...(discs.length > 1 ? [whole] : [])]
+                    .map(variants => fitting(group.prints, variants)).filter(Boolean);
+                const found = new Map(options.map(tracks => [tracks.map(track => track.recording?.id).join(), tracks]));
+                if (!found.size) throw new Error(`Nothing sent. “${group.name}” (${group.prints.length} files) is not a whole disc: ${sizes} tracks.`);
+                if (found.size > 1) throw new Error(`Nothing sent. “${group.name}” fits more than one disc; choose the folder holding all discs.`);
+                return [...found.values()][0];
+            });
         }
-        return result;
+        const taken = new Set();
+        return chosen.flatMap((tracks, g) => tracks.map((track, i) => {
+            if (taken.has(track.id)) throw new Error(`Nothing sent. Two folders fit the same disc (“${groups[g].name}” is one).`);
+            taken.add(track.id);
+            const disc = discs.findIndex(variants => variants[3].includes(track)) + 1;
+            return { print: groups[g].prints[i], recording: track.recording?.id, disc };
+        }));
     }
     async function send(fields) {
         for (;;) {
@@ -29876,29 +29892,36 @@ const mbtbTicks = (() => {
         if (!files) { say(''); return; }
         say('Opening…');
         const release = await mbtbWs(`release/${gid}?inc=recordings+media`);
-        const tracks = (release.media || []).flatMap(medium =>
-            [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])].filter(Boolean));
-        const items = await mbtbDiscImage.expand(files, tracks.map(track => (track.length || 0) / 1000));
+        const media = release.media || [];
+        const lengths = media.flatMap(medium => [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])]
+            .filter(Boolean)).map(track => (track.length || 0) / 1000);
+        const items = await mbtbDiscImage.expand(files, lengths);
         if (!items.length) throw new Error('No audio files in that folder.');
-        const prints = [];
+        const groups = new Map(); // folder, or the disc image its tracks are cut from
         for (const [i, item] of items.entries()) {
             say(`Reading files ${i + 1}/${items.length}`);
-            try { prints.push(await mbtbFingerprint.of(item.file, item.part)); } catch (error) { console.warn('[MusicBrainz ToolBox] unreadable audio file', item.name, error); }
+            const key = item.part ? item.file : item.name.slice(0, item.name.lastIndexOf('/') + 1);
+            const name = item.part ? item.file.name : key.replace(/\/$/, '').split('/').pop() || 'the folder';
+            if (!groups.has(key)) groups.set(key, { name, prints: [] });
+            // An unreadable file would shift every track after it.
+            try { groups.get(key).prints.push(await mbtbFingerprint.of(item.file, item.part)); } catch (error) {
+                console.warn('[MusicBrainz ToolBox] unreadable audio file', item.name, error);
+                throw new Error(`Nothing sent. Unreadable file: ${item.name}`);
+            }
         }
-        const paired = assign(tracks, prints);
+        const paired = pair(media, [...groups.values()]);
         const missing = [];
         let matched = 0;
-        for (const [i, print] of paired.entries()) {
-            const recording = tracks[i]?.recording?.id;
-            if (!print || !recording) continue;
+        for (const { print, recording } of paired) {
+            if (!recording) continue;
             matched++;
-            say(`Checking ${matched}/${paired.filter(Boolean).length}`);
+            say(`Checking ${matched}/${paired.length}`);
             const results = await mbtbAcoustidLookup(key, print);
             if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
             missing.push({ ...print, recording });
         }
-        if (!matched) throw new Error('No file fits a track (lengths differ).');
-        if (!missing.length) { say(`All ${matched} fingerprints are already on AcoustID.`, 'ok'); return; }
+        const discs = media.length > 1 ? ` (disc ${[...new Set(paired.map(item => item.disc))].sort().join(', ')})` : '';
+        if (!missing.length) { say(`All ${matched} fingerprints${discs} are already on AcoustID.`, 'ok'); return; }
         say(`Submitting ${missing.length}…`);
         const fields = { client: key, user, format: 'json' };
         missing.forEach((item, i) => {
@@ -29913,7 +29936,7 @@ const mbtbTicks = (() => {
             if (error.badKey) GM_setValue('acoustid-api-key', '');
             throw error;
         }
-        say(`${missing.length} of ${matched} submitted.`, 'ok');
+        say(`${missing.length} of ${matched} submitted${discs}.`, 'ok');
     }
     tool.link.addEventListener('click', async event => {
         event.preventDefault();
