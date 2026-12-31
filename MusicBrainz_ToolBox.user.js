@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.337
+// @version      1.0.338
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25310,10 +25310,18 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             if (key !== 'toolbox' && !mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
             if (REPLACED.some(selector => element.matches(selector))) element.classList.add('mbtb-hidden');
         }
-        if (sidebar.parentElement?.id === 'page') arrange(items);
+        if (sidebar.classList.contains('mbtb-top')) arrange(items);
         const visible = items.some(element => !element.classList.contains('mbtb-hidden')
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
         sidebar.classList.toggle('mbtb-hidden', !visible);
+    }
+    // The sidebar goes on top: right after the entity's name, where there is one.
+    // Only it moves: restyling #content broke pages that lay out their own blocks.
+    if (sidebar.parentElement?.id === 'page') {
+        sidebar.classList.add('mbtb-top');
+        const header = document.querySelector('#page > #content > [class*="header"]');
+        if (header) header.after(sidebar);
+        else sidebar.parentElement.prepend(sidebar);
     }
     apply();
     // Other scripts add sidebar items later; sort them in the same way.
@@ -25504,12 +25512,9 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         #content ul.release-events.abbreviated .release-country { flex: 0 0 4em; }
         /* The sidebar sits above the page, so tables get the full width: one column
            per section, its heading on top; the cover art to the right. */
-        #page:has(> #sidebar) { display: flex !important; flex-direction: column; }
         #page > #content { display: block !important; padding-right: 0 !important; }
-        /* The entity's name stays first, the sidebar under it. */
-        #page:has(> #content > [class*="header"]) > #content { display: contents !important; }
-        #page > #content > [class*="header"] { order: -2; }
-        #page > #sidebar { order: -1; display: flex !important; flex-wrap: wrap; align-items: flex-start;
+        #page:has(#sidebar.mbtb-top) { display: block !important; }
+        #sidebar.mbtb-top { display: flex !important; flex-wrap: wrap; align-items: flex-start; clear: both;
             gap: 8px 28px; width: auto !important; box-sizing: border-box; margin: 8px 0; padding: 0 0 8px !important;
             border: 0 !important; border-bottom: 1px solid rgba(128, 128, 128, .45) !important; }
         #sidebar .mbtb-col { min-width: 0; max-width: 250px; }
