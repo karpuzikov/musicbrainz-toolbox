@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.329
+// @version      1.0.330
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27704,10 +27704,27 @@ const mbtbPrints = (() => {
         const reasonsOf = own => [...new Set(own.flatMap(link => [...link.reasons]))];
         const result = cluster(links.filter(link => !link.bad.length),
             (a, b) => !a.some(i => b.some(j => conflicts(recordings[i], recordings[j]).length)))
-            .map(group => ({ list: group.list, why: [], reasons: reasonsOf(group.links) }));
+            .map(group => ({ list: group.list, why: [], reasons: reasonsOf(group.links), extra: [], also: new Map() }));
         // The same audio or ISRC although something speaks against a merge is
-        // worth a look; a mere title between two versions is not.
-        for (const group of cluster(links.filter(link => link.strong && link.bad.length), () => true)) {
+        // worth a look; a mere title between two versions is not. A recording is
+        // listed once: one matching a group is shown under it, left out of its merge.
+        const doubtful = links.filter(link => link.strong && link.bad.length);
+        const home = new Map(result.flatMap(item => item.list.map(at => [at, item])));
+        for (let grew = true; grew;) {
+            grew = false;
+            for (const { x, y, bad } of doubtful) {
+                if (home.has(x) === home.has(y)) continue;
+                const [inside, other] = home.has(x) ? [x, y] : [y, x];
+                home.get(inside).extra.push({ at: other, why: bad });
+                home.set(other, home.get(inside));
+                grew = true;
+            }
+        }
+        for (const { x, y, bad } of doubtful) {
+            const a = home.get(x), b = home.get(y);
+            if (a && b && a !== b && !b.also.has(a)) a.also.set(b, bad);
+        }
+        for (const group of cluster(doubtful.filter(link => !home.has(link.x) && !home.has(link.y)), () => true)) {
             result.push({ list: group.list, reasons: reasonsOf(group.links), why: [...new Set(group.links.flatMap(link => link.bad))] });
         }
         show(recordings, groups, prints, result, left.size);
@@ -27755,16 +27772,25 @@ const mbtbPrints = (() => {
         const alike = [];
         const block = (item, n) => {
             const ids = item.list.map(at => recordings[at].id);
-            const rows = item.list.map((at, k) => {
+            const row = (at, lead, compare) => {
                 const recording = recordings[at];
                 const match = mbtbEl('span', {});
-                if (k) alike.push([prints.get(ids[0]) || [], prints.get(recording.id) || [], match]);
-                return mbtbEl('li', {}, `#${k + 1} `, mbtbEl('a', { href: `/recording/${recording.id}` }, recording.title),
+                if (compare) alike.push([prints.get(ids[0]) || [], prints.get(recording.id) || [], match]);
+                return mbtbEl('li', {}, lead, mbtbEl('a', { href: `/recording/${recording.id}` }, recording.title),
                     recording.comment ? mbtbEl('span', { className: 'comment' }, ` (${recording.comment})`) : '',
                     ` · ${clock(recording.length)} · ${typeText(recording)}`,
                     recording.isrcs.length ? ` · ${recording.isrcs.join(' ')}` : '',
                     (prints.get(recording.id) || []).length ? ` · AcoustID ${prints.get(recording.id)[0].slice(0, 8)}${prints.get(recording.id).length > 1 ? ` +${prints.get(recording.id).length - 1}` : ''}` : '', match);
-            });
+            };
+            const rows = item.list.map((at, k) => row(at, `#${k + 1} `, k > 0));
+            for (const { at, why } of item.extra || []) {
+                const left = row(at, 'Left out of the merge: ', true);
+                left.append(mbtbEl('span', { style: 'color:#c60' }, ` · differs in: ${why.join(', ')}`));
+                rows.push(left);
+            }
+            for (const [other, why] of item.also || []) {
+                rows.push(mbtbEl('li', { style: 'color:#c60' }, `Also matches group ${result.indexOf(other) + 1}, differs in: ${why.join(', ')}`));
+            }
             return mbtbEl('div', { style: 'margin:.4em 0 .8em' },
                 mbtbEl('strong', {}, `Group ${n} `), mbtbEl('span', { className: 'comment' }, `matched by ${item.reasons.join(', ')}`), ' ',
                 mbtbFormButton('Queue merge', 'Open the merge page for these recordings in a new tab (replaces the merge queue)', event => queue(ids, event.currentTarget)),
