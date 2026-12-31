@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.346
+// @version      1.0.347
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27578,6 +27578,24 @@ const mbtbPrints = (() => {
         }
         return result;
     }
+    const read = new Map(); // AcoustID -> its info, this page view
+    const infoOf = track => read.get(track) || read.set(track, trackInfo(track)).get(track);
+    // Whether two recordings' audio can be the same: a shared AcoustID, a pair
+    // of fingerprints at least this alike, or nothing to compare.
+    async function alike(a, b, least) {
+        if (a.some(id => b.includes(id))) return true;
+        let compared = false;
+        for (const x of a) {
+            const left = await infoOf(x);
+            for (const y of b) {
+                const score = similarity(left.data, (await infoOf(y)).data);
+                if (score === null) continue;
+                if (score >= least) return true;
+                compared = true;
+            }
+        }
+        return !compared;
+    }
     // Two recordings' AcoustIDs: one they share, or else how alike their
     // closest fingerprints are.
     async function between(a, b) {
@@ -27597,7 +27615,7 @@ const mbtbPrints = (() => {
         }
         return best;
     }
-    return { trackInfo, similarity, tracksOf, between };
+    return { trackInfo, similarity, tracksOf, between, alike };
 })();
 
 // ---------------------------------------------------------------------------
@@ -27637,6 +27655,7 @@ async function mbtbListedRecordings(progress) {
     const gid = /^\/artist\/([0-9a-f-]{36})\/recordings\/?$/i.exec(location.pathname)?.[1];
     if (!gid) return;
     const MAX_DIFF = 7000; // ms
+    const MIN_ALIKE = 0.4; // fingerprints less alike than this are other audio
     const CONFLICT_TYPES = ['Live', 'DJ-mix', 'Remix', 'Demo', 'Mixtape/Street', 'Interview', 'Spokenword', 'Audio drama', 'Audiobook'];
     const WORDS = [['live', /\blive\b/], ['demo', /\bdemo\b/], ['explicit', /\bexplicit\b/], ['clean', /\b(?:clean|censored|radio safe)\b/],
         ['radio edit', /\bradio\b|\bedit\b/], ['remix', /\bremix|\bmix\b|\brmx\b/], ['instrumental', /\binstrumental\b/],
@@ -27714,11 +27733,17 @@ async function mbtbListedRecordings(progress) {
             return map;
         };
         const pairs = new Map(); // "a:b" -> reasons
+        const otherComment = (a, b) => {
+            const x = mbtbLoose(recordings[a].comment), y = mbtbLoose(recordings[b].comment);
+            return Boolean(x && y && x !== y);
+        };
         const add = (a, b, reason) => {
             if (a === b) return;
             const [x, y] = a < b ? [a, b] : [b, a];
             const left = recordings[x], right = recordings[y];
             if (left.mix || right.mix) return;
+            // Another concert or version, by its own words.
+            if (otherComment(x, y)) return;
             // Filtered results: titles are compared among them; a shared ISRC
             // or AcoustID still finds a duplicate the filter left out.
             if (listed && !(listed.has(left.id) && listed.has(right.id))
@@ -27785,6 +27810,29 @@ async function mbtbListedRecordings(progress) {
             return found;
         };
 
+        // Audio that does not sound alike is not a duplicate, whatever the
+        // title or ISRC says. Only pairs that could be listed are compared.
+        const clash = new Set();
+        const toHear = [...pairs].filter(([key, reasons]) => {
+            const [x, y] = key.split(':').map(Number);
+            const a = recordings[x], b = recordings[y];
+            return (prints.get(a.id) || []).length && (prints.get(b.id) || []).length && !reasons.has('AcoustID')
+                && (reasons.has('ISRC') || !a.length || !b.length || !conflicts(a, b).length);
+        }).map(([key]) => key);
+        let heard = 0;
+        const waitingPairs = [...toHear];
+        await Promise.all(Array.from({ length: 4 }, async () => {
+            for (let key; (key = waitingPairs.shift());) {
+                const [x, y] = key.split(':').map(Number);
+                if (!await mbtbPrints.alike(prints.get(recordings[x].id), prints.get(recordings[y].id), MIN_ALIKE)) {
+                    clash.add(key);
+                    pairs.delete(key);
+                }
+                tool.setStatus(`Comparing audio ${++heard}/${toHear.length}...`);
+            }
+        }));
+        const never = (a, b) => otherComment(a, b) || clash.has(a < b ? `${a}:${b}` : `${b}:${a}`);
+
         // In a group every length is within 7 s of every other one, not only of
         // the one it matched: otherwise matches chain 3:01 to 3:17. A likely
         // group also has nothing against any two of its recordings. Matches by
@@ -27802,7 +27850,7 @@ async function mbtbListedRecordings(progress) {
             const clusterOf = recordings.map((_, at) => [at]);
             for (const { x, y } of own) {
                 const a = clusterOf[x], b = clusterOf[y];
-                if (a === b || !near([...a, ...b]) || !allows(a, b)) continue;
+                if (a === b || !near([...a, ...b]) || a.some(i => b.some(j => never(i, j))) || !allows(a, b)) continue;
                 a.push(...b);
                 for (const at of b) clusterOf[at] = a;
             }
@@ -27825,6 +27873,7 @@ async function mbtbListedRecordings(progress) {
             for (const { x, y, bad } of doubtful) {
                 if (home.has(x) === home.has(y)) continue;
                 const [inside, other] = home.has(x) ? [x, y] : [y, x];
+                if (home.get(inside).list.some(at => never(at, other))) continue;
                 home.get(inside).extra.push({ at: other, why: bad });
                 home.set(other, home.get(inside));
                 grew = true;
