@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.333
+// @version      1.0.334
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -537,11 +537,13 @@ async function mbtbOpenEdits(entity) {
     }
     return edits;
 }
-// The open edit that already has all of these values.
-async function mbtbPending(entity, values) {
+// The open edit of this kind that already has all of these values. The kind
+// matters: a name also appears in edits that do something else with it.
+async function mbtbPending(entity, values, kind = null) {
     const wanted = values.map(value => normalizeText(value).toLowerCase()).filter(Boolean);
     if (!wanted.length) return null;
-    return (await mbtbOpenEdits(entity)).find(edit => wanted.every(value => edit.text.includes(value)))?.id || null;
+    return (await mbtbOpenEdits(entity)).find(edit => (!kind || kind.test(edit.kind))
+        && wanted.every(value => edit.text.includes(value)))?.id || null;
 }
 // For edits sent through the edit API: per edit, the open edit that is the
 // same (compared by the site's own preview), or null.
@@ -639,7 +641,12 @@ if (MBTB_ON_MB) (() => {
         }
         const changed = fields(form).map(valueOf).filter(value => value && !before?.has(value));
         if (!changed.some(value => value.length > 2)) return [];
-        const id = await mbtbPending(`${type}/${gid}`, changed);
+        // Only an edit that does what this form does.
+        const kind = /alias/.test(location.pathname) ? /alias/
+            : action === 'edit_annotation' ? /annotation/
+            : action === 'edit' ? new RegExp(`edit-${type}(?![-a-z])|relationship`)
+            : action === 'credit' ? /edit-artist-credit/ : null;
+        const id = await mbtbPending(`${type}/${gid}`, changed, kind);
         return id ? [id] : [];
     }
 
@@ -16227,7 +16234,7 @@ ${ourBlock}` : ourBlock;
     if (note) p.set("edit-alias.edit_note", note);
     log.info(`+ alias: submitting "${name}" as an alias of ${url.split("/artist/")[1].split("/")[0]} in the background (no type)`);
     const artist = url.match(/artist\/[0-9a-f-]{36}/)?.[0];
-    if (artist && await mbtbPending(artist, [name])) return url.replace(/\/add-alias.*$/, "/aliases");
+    if (artist && await mbtbPending(artist, [name], /alias/)) return url.replace(/\/add-alias.*$/, "/aliases");
     const res = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: p.toString() });
     if (!res.ok) throw new Error(`add-alias submit HTTP ${res.status}`);
     if (!/\/add-alias\b/.test(res.url)) return res.url;
