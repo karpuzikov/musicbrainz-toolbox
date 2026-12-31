@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.328
+// @version      1.0.329
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -35429,9 +35429,11 @@ function __bpMbGmXmlhttpRequest(details) {
         addArtists(release['artist-credit'], bp.artists || []);
         for (const match of matches) addArtists(match.mb['artist-credit'], match.bp.artists);
 
+        // "Wombatmusic" and "Wombat Music" are one label.
+        const squeeze = name => normalize(name).replace(/[^\p{L}\p{N}]+/gu, '');
         const labels = (release['label-info'] || [])
             .map(info => info.label)
-            .filter(label => label && normalize(label.name) === normalize(bp.label?.name))
+            .filter(label => label && bp.label?.name && squeeze(label.name) === squeeze(bp.label.name))
             .map(label => ({ mbid: label.id, name: label.name, url: beatportUrl('label', bp.label) }));
 
         const recordings = matches.map(match => ({
