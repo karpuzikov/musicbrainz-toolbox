@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.322
+// @version      1.0.323
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -560,6 +560,30 @@ async function mbtbPendingEdits(edits) {
         found.push(open.get(gid).find(other => fingerprintsEqual(print, other.print))?.id || null);
     }
     return found;
+}
+
+// Sends the site's own add-alias form, filled in. False when an open edit
+// already adds that name.
+async function mbtbAddAlias({ type, id, name }, note) {
+    const wanted = normalizeText(name).toLowerCase();
+    const kinds = new RegExp(`alias|edit-${type}(?!-credit)`);
+    if ((await mbtbOpenEdits(`${type}/${id}`)).some(edit => kinds.test(edit.kind) && edit.text.includes(wanted))) return false;
+    const url = `/${type}/${id}/add-alias`;
+    const page = await mbtbAnswer(url);
+    const form = new DOMParser().parseFromString(await page.text(), 'text/html').querySelector('form.edit-alias');
+    if (!form) throw new Error('log in to MusicBrainz');
+    const body = new URLSearchParams();
+    for (const field of form.querySelectorAll('input, select, textarea')) {
+        if (!field.name || (/^(checkbox|radio)$/.test(field.type) && !field.checked)) continue;
+        body.append(field.name, field.value || '');
+    }
+    body.set('edit-alias.name', name);
+    body.set('edit-alias.sort_name', name);
+    body.delete('edit-alias.primary_for_locale');
+    body.set('edit-alias.edit_note', mbtbNote('', note, MBTB_SCRIPT_URL));
+    const response = await mbtbAnswer(url, { method: 'POST', body });
+    if (!response.ok || /\/add-alias\b/.test(response.url)) throw new Error(`MusicBrainz refused “${name}”`);
+    return true;
 }
 
 // The site's own forms (edit, alias, annotation, remove, relationships, merge):
@@ -23111,7 +23135,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     // Release page: mark wrong links at once. Red: by name. Yellow: by words
     // in parentheses. Orange: by length.
     if (release) {
-        fetch(`/ws/2/release/${release[1]}?inc=recordings&fmt=json`, { credentials: 'same-origin' })
+        fetch(`/ws/2/release/${release[1]}?inc=recordings+aliases&fmt=json`, { credentials: 'same-origin' })
             .then(response => response.ok ? response.json() : null)
             .then(data => {
                 const tracks = new Map((data?.media || []).flatMap(medium => medium.tracks || [])
@@ -23123,7 +23147,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         if (!track || row.dataset.mbtbLinkChecked) continue;
                         row.dataset.mbtbLinkChecked = '1';
                         const marked = [];
-                        if (data.status !== 'Pseudo-Release' && !titleFits(track.recording.id, track.title, track.recording.title)) {
+                        if (data.status !== 'Pseudo-Release' && !titleFits(track.recording.id, track.title, track.recording.title,
+                                (track.recording.aliases || []).map(alias => alias.name))) {
                             marked.push([row.cells[1], titleColor(track.title, track.recording.title)]);
                         }
                         if (gap(track.length, track.recording.length) >= 8000) {
@@ -23211,7 +23236,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     // Recordings whose differing track titles were checked and are fine.
     // Lengths are still compared.
     const TITLE_OK = new Set(['6073dca1-21d4-4f6b-90fa-9f137fb8dfaa']); // Corazón (remix)
-    const titleFits = (recording, first, second) => TITLE_OK.has(recording) || sameTitle(first, second);
+    // A title saved as an alias of the recording fits it too.
+    const titleFits = (recording, first, second, aliases = []) => TITLE_OK.has(recording) ||
+        [second, ...aliases].some(name => sameTitle(first, name));
     // Yellow when only the words in parentheses differ, red otherwise.
     const titleColor = (first, second) => {
         const bare = title => norm(String(title).replace(/[([][^)\]]*[)\]]/g, ''));
@@ -23222,7 +23249,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     // A pseudo-release holds translated or transliterated titles: they are
     // meant to differ, so only its lengths count.
     const pseudo = release => release?.status === 'Pseudo-Release';
-    const wrong = (track, release) => !pseudo(release) && !titleFits(track.recording.id, track.title, track.recording.title) ||
+    const aliasNames = recording => (recording.aliases || []).map(alias => alias.name);
+    const wrong = (track, release) => !pseudo(release) &&
+            !titleFits(track.recording.id, track.title, track.recording.title, aliasNames(track.recording)) ||
         gap(track.length, track.recording.length) >= 8000;
 
     // Recording page: mark mismatching tracks at once, from the page itself.
@@ -23232,23 +23261,90 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
             : 0;
         const length = ms(document.querySelector('dd.length')?.textContent || '');
+        const rows = [];
         let status = '';
         for (const row of document.querySelectorAll('table.tbl tbody tr')) {
             if (row.classList.contains('subh')) status = row.textContent.trim();
             if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
-            const [, name, time] = row.cells;
-            const marked = [];
-            if (!pseudo({ status }) && !titleFits(single, name.textContent, title)) marked.push([name, 'Track title differs from the recording', titleColor(name.textContent, title)]);
-            if (gap(ms(time.textContent), length) >= 8000) {
-                marked.push([time, 'Length differs from the recording by 8 s or more', '#e8730c']);
-            }
-            // A stripe, not a fill, so it suits light and dark themes. Red: wrong by
-            // name. Yellow: words in parentheses. Orange: by length.
-            for (const [cell, reason, color] of marked) {
-                cell.style.boxShadow = `inset 4px 0 0 ${color}`;
-                cell.title = `Possibly wrong recording link: ${reason}`;
-            }
+            rows.push({ row, status, name: row.cells[1], time: row.cells[2] });
         }
+        // A stripe, not a fill, so it suits light and dark themes. Red: wrong by
+        // name. Yellow: words in parentheses. Orange: by length.
+        const mark = (cell, reason, color) => {
+            cell.style.boxShadow = `inset 4px 0 0 ${color}`;
+            cell.title = `Possibly wrong recording link: ${reason}`;
+        };
+        for (const { time } of rows) {
+            if (gap(ms(time.textContent), length) >= 8000) mark(time, 'Length differs from the recording by 8 s or more', '#e8730c');
+        }
+        const differing = rows.filter(item => !pseudo(item) && !titleFits(single, item.name.textContent, title));
+        (async () => {
+            // The site's alias list: the web service is often busy.
+            const response = differing.length ? await mbtbAnswer(`/recording/${single}/aliases`) : null;
+            const aliases = response?.ok ? [...new DOMParser().parseFromString(await response.text(), 'text/html')
+                .querySelectorAll('#content table.tbl tbody tr')].map(row => row.cells[0]?.textContent.trim()).filter(Boolean) : [];
+            const unknown = differing.filter(item => !titleFits(single, item.name.textContent, title, aliases));
+            for (const { name } of unknown) mark(name, 'Track title differs from the recording', titleColor(name.textContent, title));
+            recordingQueue();
+            if (unknown.length) confirmAliases(unknown);
+        })().catch(error => console.warn('[MusicBrainz ToolBox] wrong-link highlight failed', error));
+    }
+
+    // Saves the differing titles that are this recording as its aliases, so
+    // they are no longer marked. First press ticks them, second adds them.
+    function confirmAliases(rows) {
+        const { link: button, status } = mbtbUi.tool({ label: 'Confirm aliases', order: 11.5,
+            title: 'Save the differing track titles as aliases of this recording' });
+        let boxes = null;
+        let busy = false;
+        const ticked = () => new Map(boxes.filter(item => item.box.checked).map(item => [item.text, item]));
+        const count = () => {
+            const n = ticked().size;
+            button.textContent = n ? `Add ${n} alias${n === 1 ? '' : 'es'}` : 'Nothing ticked';
+        };
+        async function add() {
+            const chosen = [...ticked()];
+            let done = 0;
+            const problems = [];
+            for (const [text, { row }] of chosen) {
+                status.textContent = `Adding aliases ${++done}/${chosen.length}…`;
+                const release = row.querySelector('a[href*="/release/"]')?.getAttribute('href').match(/[0-9a-f-]{36}/)?.[0];
+                const note = 'Added the track title as an alias of this recording: it differs from the recording title, ' +
+                    'and I confirmed by hand that it is the same recording' +
+                    (release ? `. Track title from ${location.origin}/release/${release}` : '');
+                try { await mbtbAddAlias({ type: 'recording', id: single, name: text }, note); }
+                catch (error) { problems.push(error.message); }
+            }
+            if (!problems.length) return location.reload();
+            status.textContent = `${problems.length} not added: ${problems[0]}.`;
+            busy = false;
+            count();
+        }
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            if (busy) return;
+            if (!boxes) {
+                boxes = rows.map(({ row, name }) => {
+                    const box = document.createElement('input');
+                    box.type = 'checkbox';
+                    box.checked = true;
+                    const text = name.textContent.trim();
+                    box.setAttribute('aria-label', `Alias: ${text}`);
+                    box.style.margin = '0 6px 0 0';
+                    name.prepend(box);
+                    // The same title on other releases is one alias.
+                    box.addEventListener('change', () => {
+                        for (const other of boxes) if (other.text === text) other.box.checked = box.checked;
+                        count();
+                    });
+                    return { box, text, row };
+                });
+                count();
+            } else if (ticked().size) {
+                busy = true;
+                add();
+            }
+        });
     }
 
     // One search per artist and title.
@@ -23328,7 +23424,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     }
 
     async function scanRelease() {
-        const data = await json(`/ws/2/release/${release[1]}?inc=recordings+artist-credits&fmt=json`);
+        const data = await json(`/ws/2/release/${release[1]}?inc=recordings+artist-credits+aliases&fmt=json`);
         let found = 0;
         const hidden = [];
         for (const medium of data.media) {
@@ -23350,7 +23446,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     async function wrongOn(recording) {
         const items = [];
         for (let offset = 0, total = 1; offset < total;) {
-            const data = await json(`/ws/2/release?recording=${recording}&inc=recordings+artist-credits&limit=100&offset=${offset}&fmt=json`);
+            const data = await json(`/ws/2/release?recording=${recording}&inc=recordings+artist-credits+aliases&limit=100&offset=${offset}&fmt=json`);
             if (!data?.releases.length) break;
             total = data['release-count'];
             offset += data.releases.length;
@@ -23413,10 +23509,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         status.textContent = `${stop ? 'Stopped' : 'Done'}: ${seen.size} recording(s) checked, ${found} with wrong links.`;
     }
 
-    if (single) {
-        recordingQueue();
-        return;
-    }
+    if (single) return;
     function recordingQueue() {
         const length = text => /^\d+(:\d\d)+$/.test(text.trim())
             ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
@@ -29366,34 +29459,6 @@ const mbtbTicks = (() => {
     const VARIOUS = '89ad4ac3-39f7-470e-963a-56509c546377';
     if (GM_getValue(DONE, []).includes(gid)) return;
 
-    const pending = async (type, id, name) => {
-        const wanted = normalizeText(name).toLowerCase();
-        const kinds = new RegExp(`alias|edit-${type}(?!-credit)`);
-        return (await mbtbOpenEdits(`${type}/${id}`)).some(edit => kinds.test(edit.kind) && edit.text.includes(wanted));
-    };
-    // Sends the site's own add-alias form, filled in.
-    async function addAlias({ type, id, name }) {
-        const url = `/${type}/${id}/add-alias`;
-        if (await pending(type, id, name)) return false;
-        const page = await mbtbAnswer(url);
-        const form = new DOMParser().parseFromString(await page.text(), 'text/html').querySelector('form.edit-alias');
-        if (!form) throw new Error('log in to MusicBrainz');
-        const body = new URLSearchParams();
-        for (const field of form.querySelectorAll('input, select, textarea')) {
-            if (!field.name || (/^(checkbox|radio)$/.test(field.type) && !field.checked)) continue;
-            body.append(field.name, field.value || '');
-        }
-        body.set('edit-alias.name', name);
-        body.set('edit-alias.sort_name', name);
-        body.delete('edit-alias.primary_for_locale');
-        body.set('edit-alias.edit_note', mbtbNote('',
-            (type === 'artist' ? 'Added the credited name as an alias: it differs from the artist name on '
-                : 'Added the track title as an alias: it differs from the recording title on ') + `${location.origin}/release/${gid}`, MBTB_SCRIPT_URL));
-        const response = await mbtbAnswer(url, { method: 'POST', body });
-        if (!response.ok || /\/add-alias\b/.test(response.url)) throw new Error(`MusicBrainz refused “${name}”`);
-        return true;
-    }
-
     (async () => {
         const release = await mbtbWs(`release/${gid}?inc=recordings+media+artist-credits+aliases`);
         const wanted = new Map();
@@ -29427,7 +29492,9 @@ const mbtbTicks = (() => {
         const problems = [];
         for (const alias of wanted.values()) {
             status.textContent = `Adding aliases ${++done}/${wanted.size}…`;
-            try { if (await addAlias(alias)) added++; }
+            const note = (alias.type === 'artist' ? 'Added the credited name as an alias: it differs from the artist name on '
+                : 'Added the track title as an alias: it differs from the recording title on ') + `${location.origin}/release/${gid}`;
+            try { if (await mbtbAddAlias(alias, note)) added++; }
             catch (error) { problems.push(error.message); }
         }
         if (!problems.length) GM_setValue(DONE, [...GM_getValue(DONE, []).slice(-49), gid]);
