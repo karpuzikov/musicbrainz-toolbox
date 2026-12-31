@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.331
+// @version      1.0.332
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23366,6 +23366,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     async function report(cell, wrongTracks, brief) {
         const box = document.createElement('small');
         box.className = 'mbtb-wrong-recording';
+        // Under the title, never widening its column: on one line it stretched the
+        // table and crushed the other columns.
+        box.style.cssText = 'display:block;width:0;min-width:100%;white-space:normal';
         const releases = new Map();
         for (const item of wrongTracks) {
             const { track } = item;
@@ -25461,6 +25464,30 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         /* Country in a fixed slot, so every date starts at the same spot. */
         #content ul.release-events.abbreviated li.release-event { display: flex; }
         #content ul.release-events.abbreviated .release-country { flex: 0 0 4em; }
+        /* The sidebar sits above the page, so tables get the full width: one line
+           per section, its heading in front; the cover art to the right. */
+        #page:has(> #sidebar) { display: flex !important; flex-direction: column; }
+        #page > #content { display: block !important; padding-right: 0 !important; }
+        /* The entity's name stays first, the sidebar under it. */
+        #page:has(> #content > [class$="header"]) > #content { display: contents !important; }
+        #page > #content > [class$="header"] { order: -2; }
+        #page > #sidebar { order: -1; display: grid !important; grid-template-columns: max-content minmax(0, 1fr) auto;
+            align-content: start; column-gap: 12px; width: auto !important; box-sizing: border-box; margin: 8px 0;
+            padding: 0 0 6px !important; border: 0 !important; border-bottom: 1px solid rgba(128, 128, 128, .45) !important; }
+        #sidebar > *, #sidebar .sidebar-tags > * { grid-column: 2; min-width: 0; margin: 0; padding: 1px 0; }
+        #sidebar > h2, #sidebar .sidebar-tags > h2 { grid-column: 1; font-size: 13px !important; line-height: 1.6 !important;
+            margin: 0 !important; align-self: start; white-space: nowrap; }
+        #sidebar .sidebar-tags { grid-column: 1 / 3; display: grid; grid-template-columns: subgrid; }
+        #sidebar > .cover-art { grid-column: 3; grid-row: 1 / span 12; justify-self: end; align-self: start; max-width: 150px;
+            height: auto !important; min-height: 0 !important; }
+        #sidebar > .cover-art img { max-width: 150px; max-height: 150px; }
+        #sidebar ul.links, #sidebar ul.external_links, #sidebar .release-events-container ul, #sidebar dl.properties {
+            display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; list-style: none; }
+        #sidebar ul.links li, #sidebar ul.external_links li { margin: 0; border: 0; padding-top: 0; }
+        #sidebar ul.links li.separator { border: 0; padding-top: 0; margin: 0; }
+        #sidebar dl.properties dt { float: none; clear: none; margin: 0 -10px 0 0; }
+        #sidebar dl.properties dd { float: none; margin: 0; }
+        #sidebar .mbtb-status:not(:empty) { display: inline-block; margin-left: 6px; }
         /* Tight tables: headings break before any row does. */
         table.mbtb-squeeze th { white-space: normal !important; }
         table.mbtb-squeeze th, table.mbtb-squeeze td { padding-left: 3px; padding-right: 3px; }
