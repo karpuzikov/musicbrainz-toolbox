@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.326
+// @version      1.0.327
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26876,7 +26876,7 @@ const mbtbMixed = (() => {
     const editingKey = editing ? `${editing[1]}/${editing[2]}` : '';
     const style = document.createElement('style');
     // Only a pointer at the letters: the mix can be the artist's intention.
-    style.textContent = `::highlight(mbtb-mixed) { text-decoration: underline dotted red 2px; }
+    style.textContent = `::highlight(mbtb-mixed) { text-decoration: underline dotted #c60 2px; }
         .mbtb-mixed-lists { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 3em; }
         .mbtb-mixed-lists ul { list-style: none; margin: .3em 0 .6em; padding: 0; }`;
     document.head.append(style);
@@ -26926,7 +26926,7 @@ const mbtbMixed = (() => {
         if ((input.dataset.mbtbMarks || '') === key) return;
         input.dataset.mbtbMarks = key;
         Object.assign(input.style, {
-            backgroundImage: lines.map(() => 'repeating-linear-gradient(90deg, red 0 2px, transparent 2px 4px)').join(', '),
+            backgroundImage: lines.map(() => 'repeating-linear-gradient(90deg, #c60 0 2px, transparent 2px 4px)').join(', '),
             backgroundPosition: lines.map(([x]) => `${x}px calc(100% - 2px)`).join(', '),
             backgroundSize: lines.map(([, w]) => `${w}px 2px`).join(', '),
             backgroundRepeat: lines.length ? 'no-repeat' : '',
@@ -26987,9 +26987,12 @@ const mbtbMixed = (() => {
     const wordsIn = root => fields(root).flatMap(input => mbtbMixed.words(input.value));
     function keepLink(host, input, words) {
         let link = host.querySelector(':scope > .mbtb-keep');
-        if (!words.length && !link?.dataset.undo) { link?.remove(); return null; }
+        if (!words.length && !link?.dataset.undo) {
+            if (link) { link.remove(); input.style.removeProperty('width'); }
+            return null;
+        }
         if (!link) {
-            link = mbtbEl('a', { href: '#', className: 'mbtb-keep' });
+            link = mbtbEl('a', { href: '#', className: 'mbtb-keep', style: 'white-space: nowrap;' });
             link.addEventListener('click', event => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -27004,6 +27007,11 @@ const mbtbMixed = (() => {
         link.dataset.words = words.join(' ');
         const label = link.dataset.undo ? 'undo keep' : `keep “${words.join('”, “')}”`;
         if (link.textContent !== label) link.textContent = label;
+        // Beside the field, never on a row of its own: the field gives up the room.
+        for (let width = input.offsetWidth; width > 120
+            && link.getBoundingClientRect().top >= input.getBoundingClientRect().bottom - 2; width -= 10) {
+            input.style.setProperty('width', `${width - 10}px`, 'important'); // the site's width is important
+        }
         return link;
     }
     // In the release editor the flagged words of a medium are listed in one
