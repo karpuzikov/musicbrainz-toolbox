@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.344
+// @version      1.0.345
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28648,7 +28648,7 @@ const mbtbTicks = (() => {
     style.textContent = `
         .mbtb-mmr { margin-left: .5em; font-size: 11px; white-space: nowrap; }
         .mbtb-mmr select, .mbtb-mmr button { font-size: 11px; padding: 0 3px; margin-left: 3px; }
-        .mbtb-mmr .mbtb-far { color: #c00; font-weight: bold; }
+        .mbtb-mmr .mbtb-far { background: #c00; color: #fff; font-weight: bold; padding: 0 3px; }
         .mbtb-rg-recordings .mbtb-far { color: #c00; font-weight: bold; }
         .mbtb-rg-recordings td:first-child, .mbtb-rg-recordings td > div { white-space: nowrap; }
         .mbtb-mmr .mbtb-same { background: rgba(0, 170, 0, .2); }
@@ -28837,20 +28837,20 @@ const mbtbTicks = (() => {
             if (entry) (link.closest('span.mp, span.name-variation') || link).after(widget(entry));
         });
         const outOfView = theirs.length - used.size;
-        const ready = [...pairs.values()].filter(entry => entry.ours.recording !== entry.theirs.recording).length;
+        const ready = [...pairs.values()].filter(entry => entry.ours.recording !== entry.theirs.recording && !far(entry)).length;
         tool.setStatus(`${ready} recording${ready === 1 ? '' : 's'} ready to merge${outOfView ? ` (${outOfView} not matched)` : ''}`);
         count();
     }
 
-    // Lengths this far apart are merged only one by one or when ticked.
-    const far = ({ ours, theirs }) => Math.abs(ours.length - theirs.length) > 15000;
+    // Recordings 8 s or more apart are never merged here.
+    const far = ({ ours, theirs }) => Math.abs(ours.length - theirs.length) >= 8000;
     const open = entry => !entry.done && !entry.queued && entry.ours.recording !== entry.theirs.recording;
 
     // The pairs to merge: all that differ, or only the ticked ones.
     const chosen = () => {
         const ticked = new Set(mbtbTicks.ticked());
-        return [...pairs.values()].filter(entry => open(entry)
-            && (ticked.size ? ticked.has(entry.ours.recording) : !far(entry)));
+        return [...pairs.values()].filter(entry => open(entry) && !far(entry)
+            && (!ticked.size || ticked.has(entry.ours.recording)));
     };
     function count() {
         const total = chosen().length;
@@ -28875,10 +28875,17 @@ const mbtbTicks = (() => {
         const title = mbtbEl('a', { href: `/recording/${theirs.recording}`, target: '_blank' }, `${where}. `,
             mbtbEl('span', { className: sameTitle ? 'mbtb-same' : '' }, theirs.title));
         const delta = Math.abs((ours.length ?? NaN) - (theirs.length ?? NaN)) / 1000;
-        const grade = !Number.isFinite(delta) ? '' : delta > 15 ? 'mbtb-far' : delta > 4 ? 'mbtb-off' : delta > 0.5 ? 'mbtb-close' : 'mbtb-same';
+        const grade = !Number.isFinite(delta) ? '' : far(entry) ? 'mbtb-far' : delta > 0.5 ? 'mbtb-close' : 'mbtb-same';
         const length = mbtbEl('span', { className: grade,
-            title: !Number.isFinite(delta) ? 'length unknown' : delta > 15 ? `${delta.toFixed(1)} s apart: merge it with its own button, or tick the track` : `${delta.toFixed(1)} s apart` },
+            title: !Number.isFinite(delta) ? 'length unknown' : `${delta.toFixed(1)} s apart${far(entry) ? ': too far to merge' : ''}` },
             mbtbClock(theirs.length));
+        const other = ['↔ ', theirs.video ? mbtbEl('span', { className: 'video', title: 'video' }) : '',
+            pendingRemote.has(theirs.recording) ? mbtbEl('span', { className: 'mp' }, title) : title,
+            ' by ', mbtbEl('span', { className: sameCredit ? 'mbtb-same' : '' }, theirs.credit), ' ', length];
+        if (far(entry)) {
+            span.append(...other);
+            return span;
+        }
         entry.keep = mbtbEl('select', { title: 'Which recording stays' },
             mbtbEl('option', { value: 'oldest' }, 'keep older'),
             mbtbEl('option', { value: 'ours' }, 'keep this one'),
@@ -28886,10 +28893,7 @@ const mbtbTicks = (() => {
         entry.keep.value = keepAll;
         entry.button = mbtbEl('button', { type: 'button', title: 'Merge only this pair; merges cannot be undone',
             onclick: () => press(entry) }, 'Merge');
-        span.append('↔ ', theirs.video ? mbtbEl('span', { className: 'video', title: 'video' }) : '',
-            pendingRemote.has(theirs.recording) ? mbtbEl('span', { className: 'mp' }, title) : title,
-            ' by ', mbtbEl('span', { className: sameCredit ? 'mbtb-same' : '' }, theirs.credit), ' ', length,
-            entry.keep, entry.button, entry.state);
+        span.append(...other, entry.keep, entry.button, entry.state);
         const key = `${ours.recording}|${theirs.recording}`;
         if (merged.has(key)) showMerged(entry, merged.get(key));
         return span;
