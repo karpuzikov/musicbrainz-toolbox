@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.338
+// @version      1.0.339
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -29742,11 +29742,11 @@ const mbtbTicks = (() => {
 })();
 
 // ---------------------------------------------------------------------------
-// Submit AcoustIDs from files: on any release page. Pick the folder with the
+// Submit AcoustIDs from files: on any release page and its Disc IDs tab. Pick the folder with the
 // release's audio files; the ones whose recording does not have that
 // fingerprint yet are sent to acoustid.org.
 (() => {
-    const gid = MBTB_ON_MB && /^\/release\/([0-9a-f-]{36})\/?$/i.exec(location.pathname)?.[1];
+    const gid = MBTB_ON_MB && /^\/release\/([0-9a-f-]{36})(?:\/discids)?\/?$/i.exec(location.pathname)?.[1];
     if (!gid || !mbtbLoggedIn()) return;
     const tool = mbtbUi.tool({ label: 'Submit AcoustIDs', order: 2.5,
         title: 'Send the fingerprints of this release’s audio files to acoustid.org, for the recordings that lack them' });
