@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.330
+// @version      1.0.331
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23254,41 +23254,6 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             !titleFits(track.recording.id, track.title, track.recording.title, aliasNames(track.recording)) ||
         gap(track.length, track.recording.length) >= 8000;
 
-    // Recording page: mark mismatching tracks at once, from the page itself.
-    if (single) {
-        const title = document.querySelector('h1 bdi')?.textContent;
-        const ms = text => /^\d+(:\d\d)+$/.test(text.trim())
-            ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
-            : 0;
-        const length = ms(document.querySelector('dd.length')?.textContent || '');
-        const rows = [];
-        let status = '';
-        for (const row of document.querySelectorAll('table.tbl tbody tr')) {
-            if (row.classList.contains('subh')) status = row.textContent.trim();
-            if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
-            rows.push({ row, status, name: row.cells[1], time: row.cells[2] });
-        }
-        // A stripe, not a fill, so it suits light and dark themes. Red: wrong by
-        // name. Yellow: words in parentheses. Orange: by length.
-        const mark = (cell, reason, color) => {
-            cell.style.boxShadow = `inset 4px 0 0 ${color}`;
-            cell.title = `Possibly wrong recording link: ${reason}`;
-        };
-        for (const { time } of rows) {
-            if (gap(ms(time.textContent), length) >= 8000) mark(time, 'Length differs from the recording by 8 s or more', '#e8730c');
-        }
-        const differing = rows.filter(item => !pseudo(item) && !titleFits(single, item.name.textContent, title));
-        (async () => {
-            // The site's alias list: the web service is often busy.
-            const response = differing.length ? await mbtbAnswer(`/recording/${single}/aliases`) : null;
-            const aliases = response?.ok ? [...new DOMParser().parseFromString(await response.text(), 'text/html')
-                .querySelectorAll('#content table.tbl tbody tr')].map(row => row.cells[0]?.textContent.trim()).filter(Boolean) : [];
-            const unknown = differing.filter(item => !titleFits(single, item.name.textContent, title, aliases));
-            for (const { name } of unknown) mark(name, 'Track title differs from the recording', titleColor(name.textContent, title));
-            recordingQueue();
-            if (unknown.length) confirmAliases(unknown);
-        })().catch(error => console.warn('[MusicBrainz ToolBox] wrong-link highlight failed', error));
-    }
 
     // Saves the differing titles that are this recording as its aliases, so
     // they are no longer marked. First press ticks them, second adds them.
@@ -23509,7 +23474,42 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         status.textContent = `${stop ? 'Stopped' : 'Done'}: ${seen.size} recording(s) checked, ${found} with wrong links.`;
     }
 
-    if (single) return;
+    // Recording page: mark mismatching tracks at once, from the page itself.
+    if (single) {
+        const title = document.querySelector('h1 bdi')?.textContent;
+        const ms = text => /^\d+(:\d\d)+$/.test(text.trim())
+            ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
+            : 0;
+        const length = ms(document.querySelector('dd.length')?.textContent || '');
+        const rows = [];
+        let status = '';
+        for (const row of document.querySelectorAll('table.tbl tbody tr')) {
+            if (row.classList.contains('subh')) status = row.textContent.trim();
+            if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
+            rows.push({ row, status, name: row.cells[1], time: row.cells[2] });
+        }
+        // A stripe, not a fill, so it suits light and dark themes. Red: wrong by
+        // name. Yellow: words in parentheses. Orange: by length.
+        const mark = (cell, reason, color) => {
+            cell.style.boxShadow = `inset 4px 0 0 ${color}`;
+            cell.title = `Possibly wrong recording link: ${reason}`;
+        };
+        for (const { time } of rows) {
+            if (gap(ms(time.textContent), length) >= 8000) mark(time, 'Length differs from the recording by 8 s or more', '#e8730c');
+        }
+        const differing = rows.filter(item => !pseudo(item) && !titleFits(single, item.name.textContent, title));
+        (async () => {
+            // The site's alias list: the web service is often busy.
+            const response = differing.length ? await mbtbAnswer(`/recording/${single}/aliases`) : null;
+            const aliases = response?.ok ? [...new DOMParser().parseFromString(await response.text(), 'text/html')
+                .querySelectorAll('#content table.tbl tbody tr')].map(row => row.cells[0]?.textContent.trim()).filter(Boolean) : [];
+            const unknown = differing.filter(item => !titleFits(single, item.name.textContent, title, aliases));
+            for (const { name } of unknown) mark(name, 'Track title differs from the recording', titleColor(name.textContent, title));
+            recordingQueue();
+            if (unknown.length) confirmAliases(unknown);
+        })().catch(error => console.warn('[MusicBrainz ToolBox] wrong-link highlight failed', error));
+        return;
+    }
     function recordingQueue() {
         const length = text => /^\d+(:\d\d)+$/.test(text.trim())
             ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
