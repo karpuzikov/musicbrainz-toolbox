@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.345
+// @version      1.0.346
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -531,6 +531,8 @@ async function mbtbOpenEdits(entity) {
             const video = [...details.querySelectorAll('tr')].some(row => row.querySelector(':scope > th')?.textContent.trim() === 'Video:'
                 && row.querySelector(':scope > td.new')?.textContent.trim() === 'Yes');
             edits.push({ id, kind: block.querySelector('.edit-header')?.className || '', links, video,
+                // Only the editor's own open edits offer to be cancelled.
+                cancel: Boolean(block.querySelector(`a[href*="/edit/${id}/cancel"]`)),
                 text: normalizeText(`${details.textContent} ${links.join(' ')}`).toLowerCase(),
                 print: fingerprintFromRoot(details) });
         }
@@ -23182,8 +23184,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     // On a recording page the button lives in the sidebar, styled like (and
     // below) "Play on ListenBrainz".
     const heading = single ? document.querySelector('#sidebar') : artistPage
-        ? document.querySelector('#content h2, #page h2')
-        : document.querySelector('#content h2.tracklist, #content h2, #page h2');
+        ? document.querySelector('#content h2:not(#sidebar h2), #page h2:not(#sidebar h2)')
+        : document.querySelector('#content h2.tracklist, #content h2:not(#sidebar h2), #page h2:not(#sidebar h2)');
     if (!heading) return;
 
     async function read(url) {
@@ -24215,7 +24217,7 @@ function mbtbArtRank(ticked) {
     const boxes = () => [...form.querySelectorAll('.image-position .thumb-position')];
     const status = mbtbEl('span', { role: 'status',
         style: 'margin-left: 1em; font-size: 12px; font-weight: normal; vertical-align: middle;' }, 'Sorting…');
-    document.querySelector('#content h2')?.append(status);
+    document.querySelector('#content h2:not(#sidebar h2)')?.append(status);
     images().then(list => {
         // Types entered a moment ago are not in the archive until their edit is applied.
         let kept = {};
@@ -25731,13 +25733,13 @@ const mbtbTrackBar = (() => {
                 onClose?.();
             },
         };
-        const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
+        const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2:not(#sidebar h2)');
         if (heading) {
             addStyle();
             entry = mbtbUi.tool({ label, title, order, onClick: () => (panel.hidden ? api.open() : api.close()) });
             if (inline) panel.classList.add('mbtb-inline');
             const place = () => {
-                const now = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
+                const now = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2:not(#sidebar h2)');
                 if (now) now[inline ? 'append' : 'after'](panel);
             };
             place();
@@ -27747,6 +27749,7 @@ async function mbtbListedRecordings(progress) {
             for (const entity of entities) {
                 const recording = byId.get(entity.gid);
                 if (!recording) continue;
+                recording.pending = Boolean(entity.editsPending);
                 if (entity.video) recording.video = true;
                 else if (entity.editsPending && !recording.video) {
                     recording.video = (await mbtbOpenEdits(`recording/${entity.gid}`)).some(edit => edit.video);
@@ -27834,10 +27837,33 @@ async function mbtbListedRecordings(progress) {
         for (const group of cluster(doubtful.filter(link => !home.has(link.x) && !home.has(link.y)), () => true)) {
             result.push({ list: group.list, reasons: reasonsOf(group.links), why: [...new Set(group.links.flatMap(link => link.bad))] });
         }
-        show(recordings, groups, prints, result, left.size, listed);
+        // Groups an open merge edit already holds completely are left out.
+        progress('open merge edits');
+        const merges = await openMerges([...new Set(result.flatMap(item => item.list))]
+            .filter(at => recordings[at].pending).map(at => recordings[at].id));
+        const open = result.filter(item => {
+            const ids = item.list.map(at => recordings[at].id);
+            if (merges.some(edit => ids.every(id => edit.ids.has(id)))) return false;
+            item.pending = merges.filter(edit => ids.some(id => edit.ids.has(id)));
+            return true;
+        });
+        show(recordings, groups, prints, open, left.size, listed, result.length - open.length);
+    }
+    // The open "Merge recordings" edits holding any of these recordings.
+    async function openMerges(ids) {
+        const found = new Map();
+        for (const gid of ids) {
+            if ([...found.values()].some(edit => edit.ids.has(gid))) continue;
+            for (const edit of await mbtbOpenEdits(`recording/${gid}`)) {
+                if (!/merge-recordings/.test(edit.kind)) continue;
+                found.set(edit.id, { id: edit.id, cancel: edit.cancel,
+                    ids: new Set(edit.links.map(href => href.match(/\/recording\/([0-9a-f-]{36})/)?.[1]).filter(Boolean)) });
+            }
+        }
+        return [...found.values()];
     }
 
-    function show(recordings, groups, prints, result, videos, listed) {
+    function show(recordings, groups, prints, result, videos, listed, waiting) {
         const likely = result.filter(item => !item.why.length), unsure = result.filter(item => item.why.length);
         const typeText = recording => [...new Set(recording.releases.map(id => groups.get(id)).filter(Boolean)
             .map(g => [g['primary-type'], ...(g['secondary-types'] || [])].filter(Boolean).join(' + ') || 'no type'))].join(', ') || 'no release';
@@ -27875,6 +27901,41 @@ async function mbtbListedRecordings(progress) {
                 button.textContent = label;
             }
         };
+        // A pending merge missing some of the group is cancelled first, then
+        // merged again with everything. Someone else's edit cannot be.
+        const action = (item, ids) => {
+            const pending = item.pending || [];
+            if (!pending.length) {
+                return mbtbFormButton('Queue merge', 'Open the merge page for these recordings in a new tab (replaces the merge queue)', event => queue(ids, event.currentTarget));
+            }
+            if (!pending.every(edit => edit.cancel)) return '';
+            const button = mbtbFormButton('Redo merge', `Cancel edit ${pending.map(edit => `#${edit.id}`).join(', ')}, then open a merge of all these recordings`, async () => {
+                if (!button.dataset.armed) {
+                    button.dataset.armed = '1';
+                    button.textContent = 'Sure?';
+                    setTimeout(() => { if (button.dataset.armed) { delete button.dataset.armed; button.textContent = 'Redo merge'; } }, 4000);
+                    return;
+                }
+                delete button.dataset.armed;
+                button.disabled = true;
+                button.textContent = 'Cancelling';
+                const now = await openMerges(ids);
+                const all = [...new Set([...ids, ...now.flatMap(edit => [...edit.ids])])];
+                for (const edit of now) {
+                    await answered(`/edit/${edit.id}/cancel`, { method: 'POST', body: new URLSearchParams({
+                        'confirm.edit_note': `Cancelled to merge again with more recordings.\nScript: ${MBTB_SCRIPT_URL}` }) });
+                }
+                if ((await openMerges(ids)).length) {
+                    button.disabled = false;
+                    button.textContent = 'Redo merge';
+                    tool.setStatus('MusicBrainz did not cancel the pending edit.', 'bad');
+                    return;
+                }
+                button.textContent = 'Redo merge';
+                await queue(all, button);
+            });
+            return button;
+        };
         // Filled in after the list is up: each recording against #1 of its group.
         const alike = [];
         const block = (item, n) => {
@@ -27895,16 +27956,24 @@ async function mbtbListedRecordings(progress) {
                 left.append(mbtbEl('span', { style: 'color:#c60' }, ` · differs in: ${why.join(', ')}`));
                 rows.push(left);
             }
+            const old = [...new Set((item.pending || []).flatMap(edit => [...edit.ids]))].filter(id => !ids.includes(id));
+            for (const id of old) {
+                rows.push(mbtbEl('li', {}, 'Also in the pending merge: ',
+                    mbtbEl('a', { href: `/recording/${id}` }, recordings.find(recording => recording.id === id)?.title || id.slice(0, 8))));
+            }
             for (const [other, why] of item.also || []) {
+                if (!result.includes(other)) continue;
                 rows.push(mbtbEl('li', { style: 'color:#c60' }, `Also matches group ${result.indexOf(other) + 1}, differs in: ${why.join(', ')}`));
             }
             return mbtbEl('div', { style: 'margin:.4em 0 .8em' },
                 mbtbEl('strong', {}, `Group ${n} `), mbtbEl('span', { className: 'comment' }, `matched by ${item.reasons.join(', ')}`), ' ',
-                mbtbFormButton('Queue merge', 'Open the merge page for these recordings in a new tab (replaces the merge queue)', event => queue(ids, event.currentTarget)),
+                ...(item.pending || []).flatMap(edit => [mbtbEl('a', { href: `/edit/${edit.id}`, target: '_blank' }, `edit #${edit.id} pending`), ' ']),
+                action(item, ids),
                 mbtbEl('ul', { style: 'margin:.2em 0 0 1.2em' }, ...rows),
                 item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, `Differ in: ${item.why.join(', ')}`) : '');
         };
         const skipped = (videos ? `, ${videos} video${videos > 1 ? 's' : ''} left out` : '')
+            + (waiting ? `, ${waiting} already pending merge` : '')
             + (listed ? ` (${listed.size} filtered result${listed.size === 1 ? '' : 's'})` : '');
         if (!result.length) { tool.set([null]); tool.setStatus(`No duplicate recordings found${skipped}`, 'ok'); return; }
         const part = (heading, items, from) => items.length ? mbtbEl('div', {}, mbtbEl('h3', {}, `${heading} (${items.length})`), ...items.map((item, k) => block(item, from + k + 1))) : '';
@@ -29687,7 +29756,7 @@ const mbtbTicks = (() => {
             button, ' ', field, ' ', link, ' ', status);
         // Beside "Tracklist"; the site redraws it, so it is put back.
         const attach = () => {
-            const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
+            const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2:not(#sidebar h2)');
             if (heading && !box.isConnected) heading.append(box);
         };
         attach();
@@ -29763,7 +29832,7 @@ const mbtbTicks = (() => {
             style: 'margin-left: 1em; font-size: 12px; font-weight: normal; vertical-align: middle;' });
         // Beside "Tracklist"; the site redraws it, so it is put back.
         const attach = () => {
-            const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2');
+            const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2:not(#sidebar h2)');
             if (heading && !status.isConnected) heading.append(status);
         };
         attach();
@@ -30352,7 +30421,7 @@ const mbtbTicks = (() => {
             item.cells[1].textContent = '…';
             item.cells.forEach(cell => item.row.insertBefore(cell, item.row.querySelector('td.actions')));
         }
-        const heading = document.querySelector('#content h2#acoustids') || document.querySelector('#content h2');
+        const heading = document.querySelector('#content h2#acoustids') || document.querySelector('#content h2:not(#sidebar h2)');
         const status = mbtbEl('span', { className: 'mbtb-acid-status' });
         heading?.append(status);
         run(rows, status);
