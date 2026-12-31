@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.332
+// @version      1.0.333
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27556,7 +27556,8 @@ const mbtbPrints = (() => {
 // ---------------------------------------------------------------------------
 // Duplicate recordings: on an artist's recordings page, "Find duplicates" looks
 // for recordings with the same title, a shared AcoustID or a shared ISRC and a
-// length within 7 seconds (of every other one in the group). DJ-mix recordings
+// length within 7 seconds (of every other one in the group). A same title by the
+// same artists with a length missing is listed as doubtful. DJ-mix recordings
 // are never listed. Then it checks what speaks against a merge: release
 // groups with conflicting secondary types (Live, DJ-mix, Remix, Demo...) and
 // words in the disambiguations (live, demo, explicit, clean, another version...).
@@ -27602,9 +27603,11 @@ const mbtbPrints = (() => {
         const progress = text => tool.setStatus(`Reading ${text}...`);
         tool.set([null]);
         progress('recordings');
-        const recordings = (await all(`recording?artist=${gid}&inc=isrcs`, 'recording', progress))
+        const recordings = (await all(`recording?artist=${gid}&inc=isrcs+artist-credits`, 'recording', progress))
             .map(recording => ({ id: recording.id, title: recording.title, comment: recording.disambiguation || '', length: recording.length || 0,
-                video: Boolean(recording.video), isrcs: recording.isrcs || [], releases: [] }));
+                video: Boolean(recording.video), isrcs: recording.isrcs || [], releases: [],
+                // Whoever is credited, in any order.
+                artists: (recording['artist-credit'] || []).map(credit => credit.artist.id).sort().join() }));
         const byId = new Map(recordings.map(recording => [recording.id, recording]));
         progress('releases');
         const groups = new Map(); // release id -> release group
@@ -27645,8 +27648,9 @@ const mbtbPrints = (() => {
             const [x, y] = a < b ? [a, b] : [b, a];
             const left = recordings[x], right = recordings[y];
             if (left.mix || right.mix) return;
-            // Lengths decide; a title alone is not enough when a length is missing.
-            if (left.length && right.length ? Math.abs(left.length - right.length) > MAX_DIFF : reason === 'title') return;
+            // Lengths decide. With one missing, a title alone needs the same artists.
+            if (left.length && right.length ? Math.abs(left.length - right.length) > MAX_DIFF
+                : reason === 'title' && left.artists !== right.artists) return;
             const key = `${x}:${y}`;
             if (!pairs.has(key)) pairs.set(key, new Set());
             pairs.get(key).add(reason);
@@ -27699,6 +27703,7 @@ const mbtbPrints = (() => {
             const x = wordsOf(`${left.title} ${left.comment}`), y = wordsOf(`${right.title} ${right.comment}`);
             const differ = [...x].filter(word => !y.has(word)).concat([...y].filter(word => !x.has(word)));
             found.push(...differ);
+            if (!left.length || !right.length) found.push('length unknown');
             // "X (A mix)" and "X (B mix)" share words but are not the same.
             if (!differ.length && titleKey(left.title) !== titleKey(right.title) && /[([]/.test(left.title + right.title)) found.push('brackets in the title');
             return found;
@@ -27735,7 +27740,9 @@ const mbtbPrints = (() => {
         // The same audio or ISRC although something speaks against a merge is
         // worth a look; a mere title between two versions is not. A recording is
         // listed once: one matching a group is shown under it, left out of its merge.
-        const doubtful = links.filter(link => link.strong && link.bad.length);
+        // A missing length cannot be checked: worth a look even by title alone.
+        const unsure = ({ x, y, strong, bad }) => bad.length > 0 && (strong || !recordings[x].length || !recordings[y].length);
+        const doubtful = links.filter(unsure);
         const home = new Map(result.flatMap(item => item.list.map(at => [at, item])));
         for (let grew = true; grew;) {
             grew = false;
