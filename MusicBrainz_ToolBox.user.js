@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.334
+// @version      1.0.335
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25266,9 +25266,36 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         if (unwanted(link)) link.closest('li').classList.add('mbtb-hidden');
     });
     const sectionOf = new WeakMap();
+    // Above the page each section is a column of its own.
+    function arrange(items) {
+        let column = null, last = null;
+        for (const element of items) {
+            const key = sectionOf.get(element);
+            if (!key || key === 'lastupdate') continue; // scripts, the date
+            if (key !== last) {
+                const own = element.parentElement;
+                const next = own.classList.contains('mbtb-col') && own !== column && own.firstElementChild === element
+                    ? own : document.createElement('div');
+                if (!next.isConnected) {
+                    next.className = 'mbtb-col';
+                    if (column) column.after(next);
+                    else sidebar.prepend(next);
+                }
+                column = next;
+                last = key;
+            }
+            if (element.parentElement !== column) column.append(element);
+        }
+        // "Last updated" goes under the information, not into a column of its own.
+        const date = items.find(element => element.matches('p.lastupdate'));
+        const home = sidebar.querySelector(':scope > .mbtb-col > h2[class*="-information"]')?.parentElement || column;
+        if (date && home && home.lastElementChild !== date) home.append(date);
+        sidebar.querySelectorAll(':scope > .mbtb-col:empty').forEach(empty => empty.remove());
+    }
     function apply() {
         let current = null;
-        for (const element of [...sidebar.children]) {
+        const items = [...sidebar.children].flatMap(child => child.classList.contains('mbtb-col') ? [...child.children] : [child]);
+        for (const element of items) {
             if (element.tagName === 'SCRIPT' || element.tagName === 'STYLE') continue;
             let key = sectionOf.get(element);
             if (!key) {
@@ -25280,13 +25307,14 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             if (key !== 'toolbox' && !mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
             if (REPLACED.some(selector => element.matches(selector))) element.classList.add('mbtb-hidden');
         }
-        const visible = [...sidebar.children].some(element => !element.classList.contains('mbtb-hidden')
+        if (sidebar.parentElement?.id === 'page') arrange(items);
+        const visible = items.some(element => !element.classList.contains('mbtb-hidden')
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
         sidebar.classList.toggle('mbtb-hidden', !visible);
     }
     apply();
     // Other scripts add sidebar items later; sort them in the same way.
-    new MutationObserver(apply).observe(sidebar, { childList: true });
+    new MutationObserver(apply).observe(sidebar, { childList: true, subtree: true });
 })();
 
 // External links in the Relationships section (Discogs, other databases,
@@ -25471,30 +25499,22 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         /* Country in a fixed slot, so every date starts at the same spot. */
         #content ul.release-events.abbreviated li.release-event { display: flex; }
         #content ul.release-events.abbreviated .release-country { flex: 0 0 4em; }
-        /* The sidebar sits above the page, so tables get the full width: one line
-           per section, its heading in front; the cover art to the right. */
+        /* The sidebar sits above the page, so tables get the full width: one column
+           per section, its heading on top; the cover art to the right. */
         #page:has(> #sidebar) { display: flex !important; flex-direction: column; }
         #page > #content { display: block !important; padding-right: 0 !important; }
         /* The entity's name stays first, the sidebar under it. */
-        #page:has(> #content > [class$="header"]) > #content { display: contents !important; }
-        #page > #content > [class$="header"] { order: -2; }
-        #page > #sidebar { order: -1; display: grid !important; grid-template-columns: max-content minmax(0, 1fr) auto;
-            align-content: start; column-gap: 12px; width: auto !important; box-sizing: border-box; margin: 8px 0;
-            padding: 0 0 6px !important; border: 0 !important; border-bottom: 1px solid rgba(128, 128, 128, .45) !important; }
-        #sidebar > *, #sidebar .sidebar-tags > * { grid-column: 2; min-width: 0; margin: 0; padding: 1px 0; }
-        #sidebar > h2, #sidebar .sidebar-tags > h2 { grid-column: 1; font-size: 13px !important; line-height: 1.6 !important;
-            margin: 0 !important; align-self: start; white-space: nowrap; }
-        #sidebar .sidebar-tags { grid-column: 1 / 3; display: grid; grid-template-columns: subgrid; }
-        #sidebar > .cover-art { grid-column: 3; grid-row: 1 / span 12; justify-self: end; align-self: start; max-width: 150px;
-            height: auto !important; min-height: 0 !important; }
-        #sidebar > .cover-art img { max-width: 150px; max-height: 150px; }
-        #sidebar ul.links, #sidebar ul.external_links, #sidebar .release-events-container ul, #sidebar dl.properties {
-            display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; list-style: none; }
-        #sidebar ul.links li, #sidebar ul.external_links li { margin: 0; border: 0; padding-top: 0; }
-        #sidebar ul.links li.separator { border: 0; padding-top: 0; margin: 0; }
-        #sidebar dl.properties dt { float: none; clear: none; margin: 0 -10px 0 0; }
-        #sidebar dl.properties dd { float: none; margin: 0; }
-        #sidebar .mbtb-status:not(:empty) { display: inline-block; margin-left: 6px; }
+        #page:has(> #content > [class*="header"]) > #content { display: contents !important; }
+        #page > #content > [class*="header"] { order: -2; }
+        #page > #sidebar { order: -1; display: flex !important; flex-wrap: wrap; align-items: flex-start;
+            gap: 8px 28px; width: auto !important; box-sizing: border-box; margin: 8px 0; padding: 0 0 8px !important;
+            border: 0 !important; border-bottom: 1px solid rgba(128, 128, 128, .45) !important; }
+        #sidebar .mbtb-col { min-width: 0; max-width: 250px; }
+        #sidebar .mbtb-col:not(:has(> :not(.mbtb-hidden, script, a.listenbrainz-button))) { display: none; }
+        #sidebar .mbtb-col h2 { font-size: 13px !important; margin: 0 0 3px !important; }
+        #sidebar .mbtb-col > p { margin: 0 0 3px; }
+        #sidebar .mbtb-col:has(> .cover-art) { order: 1; margin-left: auto; max-width: 150px; }
+        #sidebar .cover-art img { max-width: 150px !important; max-height: 150px; }
         /* Tight tables: headings break before any row does. */
         table.mbtb-squeeze th { white-space: normal !important; }
         table.mbtb-squeeze th, table.mbtb-squeeze td { padding-left: 3px; padding-right: 3px; }
