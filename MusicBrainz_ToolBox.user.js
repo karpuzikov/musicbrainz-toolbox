@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.327
+// @version      1.0.328
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26988,7 +26988,7 @@ const mbtbMixed = (() => {
     function keepLink(host, input, words) {
         let link = host.querySelector(':scope > .mbtb-keep');
         if (!words.length && !link?.dataset.undo) {
-            if (link) { link.remove(); input.style.removeProperty('width'); }
+            if (link) { link.remove(); input?.style.removeProperty('width'); }
             return null;
         }
         if (!link) {
@@ -27008,7 +27008,7 @@ const mbtbMixed = (() => {
         const label = link.dataset.undo ? 'undo keep' : `keep “${words.join('”, “')}”`;
         if (link.textContent !== label) link.textContent = label;
         // Beside the field, never on a row of its own: the field gives up the room.
-        for (let width = input.offsetWidth; width > 120
+        for (let width = input ? input.offsetWidth : 0; width > 120
             && link.getBoundingClientRect().top >= input.getBoundingClientRect().bottom - 2; width -= 10) {
             input.style.setProperty('width', `${width - 10}px`, 'important'); // the site's width is important
         }
@@ -27100,6 +27100,14 @@ const mbtbMixed = (() => {
         fields(document.querySelector('#page') || document.body).forEach(underline);
         if (EDITOR) releaseButtons();
         else if (FORM) formButton();
+        else headingKeep();
+    }
+    // An entity's own page: "keep" sits beside its name.
+    function headingKeep() {
+        const name = document.querySelector('#page h1 bdi');
+        if (!name) return;
+        const link = keepLink(name.closest('h1'), null, [...new Set(mbtbMixed.words(name.textContent))]);
+        if (link) Object.assign(link.style, { marginLeft: '.75em', fontSize: '12px', fontWeight: 'normal' });
     }
     let queued = false;
     const later = () => {
