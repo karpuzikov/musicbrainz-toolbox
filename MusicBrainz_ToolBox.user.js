@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.340
+// @version      1.0.341
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23450,7 +23450,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const list = document.createElement('ul');
         list.className = 'mbtb-wrong-recording';
         status.after(list);
-        for (let page = first; !stop; page++) {
+        for (let page = 1; !stop; page++) {
             if (page !== first) {
                 url.searchParams.set('page', page);
                 doc = new DOMParser().parseFromString(await read(url.href) || '', 'text/html');
@@ -27363,20 +27363,22 @@ const mbtbMixed = (() => {
         }
         return found;
     }
+    // The tracks that count: a recording page's own, or a filtered list's.
+    let only = track => kind !== 'recording' || track.recording?.id === gid;
     // Titles of the release itself. A release whose own titles are clean has
     // nothing to edit, even when the recording behind a track is mixed. On a
     // recording's page only that recording's tracks count.
     const releaseTitles = release => [release.title, release.disambiguation,
         ...(release.media || []).map(medium => medium.title),
         ...(release.media || []).flatMap(medium => medium.tracks || [])
-            .filter(track => kind !== 'recording' || track.recording?.id === gid)
+            .filter(track => only(track))
             .map(track => track.title)].filter(Boolean);
 
     // Names a track or recording is credited with.
     const creditWrong = credit => (credit || []).some(part => wrong(part.name || ''));
     const releaseCreditWrong = release => creditWrong(release['artist-credit'])
         || (release.media || []).flatMap(medium => medium.tracks || [])
-            .filter(track => kind !== 'recording' || track.recording?.id === gid)
+            .filter(track => only(track))
             .some(track => creditWrong(track['artist-credit']));
 
     let started = false;
@@ -27387,6 +27389,8 @@ const mbtbMixed = (() => {
         const progress = text => tool.setStatus(text);
         tool.set([null]);
         progress('Checking...');
+        const listed = kind === 'artist' ? await mbtbListedRecordings(text => progress(`Reading ${text}...`)) : null;
+        if (listed) only = track => listed.has(track.recording?.id);
         let recordings;
         let releases;
         if (kind === 'recording') {
@@ -27399,6 +27403,10 @@ const mbtbMixed = (() => {
                 ...await all(`release?artist=${gid}&inc=recordings+artist-credits`, 'release', progress),
                 ...await all(`release?track_artist=${gid}&inc=recordings+artist-credits`, 'release', progress),
             ];
+        }
+        if (listed) {
+            recordings = recordings.filter(recording => listed.has(recording.id));
+            releases = releases.filter(release => (release.media || []).some(medium => (medium.tracks || []).some(only)));
         }
         // Recordings whose credit (not title) is mixed: fixed in a release's editor.
         const creditOnly = recordings.filter(recording => !wrong(recording.title) && creditWrong(recording['artist-credit'])).length;
@@ -27590,6 +27598,29 @@ const mbtbPrints = (() => {
 })();
 
 // ---------------------------------------------------------------------------
+// What the checkers on an artist's recordings page look at: null without a
+// filter (every recording, whatever page of the list this is), else the
+// recordings on all pages of the filtered results.
+async function mbtbListedRecordings(progress) {
+    const url = new URL(location.href);
+    if (![...url.searchParams].some(([name, value]) => name.startsWith('filter.') && value)) return null;
+    const found = new Set();
+    for (let page = 1, last = 1; page <= last; page++) {
+        progress(`results page ${page}`);
+        url.searchParams.set('page', page);
+        const doc = new DOMParser().parseFromString(await (await mbtbAnswer(url.href)).text(), 'text/html');
+        for (const link of doc.querySelectorAll('.pagination a[href*="page="]')) {
+            last = Math.max(last, Number(new URL(link.getAttribute('href'), location.origin).searchParams.get('page')) || 1);
+        }
+        for (const link of doc.querySelectorAll('table.tbl tbody tr a[href^="/recording/"]')) {
+            const id = link.getAttribute('href').match(/[0-9a-f-]{36}/)?.[0];
+            if (id) found.add(id);
+        }
+    }
+    return found;
+}
+
+// ---------------------------------------------------------------------------
 // Duplicate recordings: on an artist's recordings page, "Find duplicates" looks
 // for recordings with the same title, a shared AcoustID or a shared ISRC and a
 // length within 7 seconds (of every other one in the group). A same title by the
@@ -27638,6 +27669,7 @@ const mbtbPrints = (() => {
         started = true;
         const progress = text => tool.setStatus(`Reading ${text}...`);
         tool.set([null]);
+        const listed = await mbtbListedRecordings(progress);
         progress('recordings');
         const recordings = (await all(`recording?artist=${gid}&inc=isrcs+artist-credits`, 'recording', progress))
             .map(recording => ({ id: recording.id, title: recording.title, comment: recording.disambiguation || '', length: recording.length || 0,
@@ -27684,6 +27716,10 @@ const mbtbPrints = (() => {
             const [x, y] = a < b ? [a, b] : [b, a];
             const left = recordings[x], right = recordings[y];
             if (left.mix || right.mix) return;
+            // Filtered results: titles are compared among them; a shared ISRC
+            // or AcoustID still finds a duplicate the filter left out.
+            if (listed && !(listed.has(left.id) && listed.has(right.id))
+                && (reason === 'title' || !(listed.has(left.id) || listed.has(right.id)))) return;
             // Lengths decide. With one missing, a title alone needs the same artists.
             if (left.length && right.length ? Math.abs(left.length - right.length) > MAX_DIFF
                 : reason === 'title' && left.artists !== right.artists) return;
@@ -27797,10 +27833,10 @@ const mbtbPrints = (() => {
         for (const group of cluster(doubtful.filter(link => !home.has(link.x) && !home.has(link.y)), () => true)) {
             result.push({ list: group.list, reasons: reasonsOf(group.links), why: [...new Set(group.links.flatMap(link => link.bad))] });
         }
-        show(recordings, groups, prints, result, left.size);
+        show(recordings, groups, prints, result, left.size, listed);
     }
 
-    function show(recordings, groups, prints, result, videos) {
+    function show(recordings, groups, prints, result, videos, listed) {
         const likely = result.filter(item => !item.why.length), unsure = result.filter(item => item.why.length);
         const typeText = recording => [...new Set(recording.releases.map(id => groups.get(id)).filter(Boolean)
             .map(g => [g['primary-type'], ...(g['secondary-types'] || [])].filter(Boolean).join(' + ') || 'no type'))].join(', ') || 'no release';
@@ -27867,7 +27903,8 @@ const mbtbPrints = (() => {
                 mbtbEl('ul', { style: 'margin:.2em 0 0 1.2em' }, ...rows),
                 item.why.length ? mbtbEl('div', { style: 'color:#c60;margin-left:1.2em' }, `Differ in: ${item.why.join(', ')}`) : '');
         };
-        const skipped = videos ? `, ${videos} video${videos > 1 ? 's' : ''} left out` : '';
+        const skipped = (videos ? `, ${videos} video${videos > 1 ? 's' : ''} left out` : '')
+            + (listed ? ` (${listed.size} filtered result${listed.size === 1 ? '' : 's'})` : '');
         if (!result.length) { tool.set([null]); tool.setStatus(`No duplicate recordings found${skipped}`, 'ok'); return; }
         const part = (heading, items, from) => items.length ? mbtbEl('div', {}, mbtbEl('h3', {}, `${heading} (${items.length})`), ...items.map((item, k) => block(item, from + k + 1))) : '';
         tool.set([null, mbtbEl('div', {}, part('Likely duplicates', likely, 0), part('Matching, but something speaks against a merge', unsure, likely.length))]);
