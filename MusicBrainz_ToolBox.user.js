@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.342
+// @version      1.0.343
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -29781,16 +29781,12 @@ const mbtbTicks = (() => {
 // ---------------------------------------------------------------------------
 // Submit AcoustIDs from files: on any release page and its Disc IDs tab. Pick the folder with the
 // release's audio files; the ones whose recording does not have that
-// fingerprint yet are sent to acoustid.org.
+// fingerprint yet are sent to acoustid.org. A release with several media has a
+// link per medium, each running on its own.
 (() => {
     const gid = MBTB_ON_MB && /^\/release\/([0-9a-f-]{36})(?:\/discids)?\/?$/i.exec(location.pathname)?.[1];
     if (!gid || !mbtbLoggedIn()) return;
-    const tool = mbtbUi.tool({ label: 'Submit AcoustIDs', order: 2.5,
-        title: 'Send the fingerprints of this release’s audio files to acoustid.org, for the recordings that lack them' });
-    const field = mbtbEl('input', { type: 'text', style: 'display:none;width:90%' });
-    tool.item.append(field);
-    let running = false;
-    const ask = (name, placeholder, title, page) => new Promise(resolve => {
+    const ask = (field, name, placeholder, title, page) => new Promise(resolve => {
         GM_openInTab(page, { active: true });
         field.style.display = 'block';
         field.value = '';
@@ -29832,38 +29828,33 @@ const mbtbTicks = (() => {
         for (const file of files) if (mbtbDiscImage.wanted(file.name)) found.push([file.webkitRelativePath || file.name, file]);
         return found;
     }
-    // Files are paired a whole medium at a time, never guessed: each folder (or
-    // disc image) has to fit one medium, or the whole release, track for track.
-    function pair(media, groups) {
+    // The files of one medium, never guessed: a folder (or disc image) has to
+    // fit it, or the whole release, track for track.
+    function pair(media, at, groups) {
         // A rip may hold the hidden pregap track and the data tracks, or not.
         const discs = media.map(medium => {
             const tracks = medium.tracks || [], data = medium['data-tracks'] || [], gap = [medium.pregap].filter(Boolean);
             return [tracks, [...tracks, ...data], [...gap, ...tracks], [...gap, ...tracks, ...data]];
         });
+        const whole = [0, 1, 2, 3].map(v => discs.flatMap(disc => disc[v]));
         const fits = (prints, tracks) => tracks.length === prints.length && tracks.some(track => track.length)
             && tracks.every((track, i) => !track.length || Math.abs(track.length / 1000 - prints[i].duration) <= 10);
-        const fitting = (prints, variants) => variants.find(tracks => fits(prints, tracks));
-        const sizes = discs.map((disc, i) => `disc ${i + 1} has ${disc[0].length}`).join(', ');
-        // As many folders as media, each fitting the one at its place.
-        let chosen = groups.length === discs.length && groups.map((group, i) => fitting(group.prints, discs[i]));
-        if (!chosen || !chosen.every(Boolean)) {
-            const whole = [0, 1, 2, 3].map(v => discs.flatMap(disc => disc[v]));
-            chosen = groups.map(group => {
-                const options = [...discs, ...(discs.length > 1 ? [whole] : [])]
-                    .map(variants => fitting(group.prints, variants)).filter(Boolean);
-                const found = new Map(options.map(tracks => [tracks.map(track => track.recording?.id).join(), tracks]));
-                if (!found.size) throw new Error(`Nothing sent. “${group.name}” (${group.prints.length} files) is not a whole disc: ${sizes} tracks.`);
-                if (found.size > 1) throw new Error(`Nothing sent. “${group.name}” fits more than one disc; choose the folder holding all discs.`);
-                return [...found.values()][0];
-            });
-        }
-        const taken = new Set();
-        return chosen.flatMap((tracks, g) => tracks.map((track, i) => {
-            if (taken.has(track.id)) throw new Error(`Nothing sent. Two folders fit the same disc (“${groups[g].name}” is one).`);
-            taken.add(track.id);
-            const disc = discs.findIndex(variants => variants[3].includes(track)) + 1;
-            return { print: groups[g].prints[i], recording: track.recording?.id, disc };
-        }));
+        const found = groups.flatMap((group, place) => {
+            const own = discs[at].find(tracks => fits(group.prints, tracks));
+            if (own) return [{ place, name: group.name, tracks: own, prints: group.prints }];
+            // Every disc's files in one folder: this disc's stretch of them.
+            const all = media.length > 1 ? whole.findIndex(tracks => fits(group.prints, tracks)) : -1;
+            if (all < 0) return [];
+            const from = discs.slice(0, at).reduce((sum, disc) => sum + disc[all].length, 0);
+            const tracks = discs[at][all];
+            return [{ place, name: group.name, tracks, prints: group.prints.slice(from, from + tracks.length) }];
+        });
+        const what = media.length > 1 ? `medium ${at + 1}` : 'this release';
+        if (!found.length) throw new Error(`Nothing sent. These files are not ${what} (${discs[at][0].length} tracks).`);
+        // As many folders as media: the one at this medium's place.
+        const best = found.length === 1 ? found[0] : groups.length === media.length && found.find(item => item.place === at);
+        if (!best) throw new Error(`Nothing sent. ${found.length} folders fit ${what}; choose only its folder.`);
+        return best.tracks.map((track, i) => ({ print: best.prints[i], recording: track.recording?.id }));
     }
     async function send(fields) {
         for (;;) {
@@ -29880,12 +29871,12 @@ const mbtbTicks = (() => {
             await new Promise(resolve => setTimeout(resolve, 1000));
         }
     }
-    async function run() {
+    async function run(at, tool, field) {
         const say = (text, kind) => tool.setStatus(text, kind);
         let key = GM_getValue('acoustid-api-key', '');
-        if (!key) { say('Paste the application key from the page that opened, then Enter.'); key = await ask('acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.', 'https://acoustid.org/new-application'); }
+        if (!key) { say('Paste the application key from the page that opened, then Enter.'); key = await ask(field, 'acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.', 'https://acoustid.org/new-application'); }
         let user = GM_getValue('acoustid-user-key', '');
-        if (!user) { say('Paste your user key from the page that opened, then Enter.'); user = await ask('acoustid-user-key', 'AcoustID user key', 'Asked once: your own API key from acoustid.org/api-key. Enter saves it.', 'https://acoustid.org/api-key'); }
+        if (!user) { say('Paste your user key from the page that opened, then Enter.'); user = await ask(field, 'acoustid-user-key', 'AcoustID user key', 'Asked once: your own API key from acoustid.org/api-key. Enter saves it.', 'https://acoustid.org/api-key'); }
         // Pressing Enter in the key field counts as the click that lets the browser open its folder picker.
         say('Choose the folder…');
         const files = await pick();
@@ -29893,8 +29884,8 @@ const mbtbTicks = (() => {
         say('Opening…');
         const release = await mbtbWs(`release/${gid}?inc=recordings+media`);
         const media = release.media || [];
-        const lengths = media.flatMap(medium => [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])]
-            .filter(Boolean)).map(track => (track.length || 0) / 1000);
+        const lengths = [media[at]?.pregap, ...(media[at]?.tracks || []), ...(media[at]?.['data-tracks'] || [])]
+            .filter(Boolean).map(track => (track.length || 0) / 1000);
         const items = await mbtbDiscImage.expand(files, lengths);
         if (!items.length) throw new Error('No audio files in that folder.');
         const groups = new Map(); // folder, or the disc image its tracks are cut from
@@ -29909,7 +29900,7 @@ const mbtbTicks = (() => {
                 throw new Error(`Nothing sent. Unreadable file: ${item.name}`);
             }
         }
-        const paired = pair(media, [...groups.values()]);
+        const paired = pair(media, at, [...groups.values()]);
         const missing = [];
         let matched = 0;
         for (const { print, recording } of paired) {
@@ -29920,8 +29911,7 @@ const mbtbTicks = (() => {
             if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
             missing.push({ ...print, recording });
         }
-        const discs = media.length > 1 ? ` (disc ${[...new Set(paired.map(item => item.disc))].sort().join(', ')})` : '';
-        if (!missing.length) { say(`All ${matched} fingerprints${discs} are already on AcoustID.`, 'ok'); return; }
+        if (!missing.length) { say(`All ${matched} fingerprints are already on AcoustID.`, 'ok'); return; }
         say(`Submitting ${missing.length}…`);
         const fields = { client: key, user, format: 'json' };
         missing.forEach((item, i) => {
@@ -29936,15 +29926,23 @@ const mbtbTicks = (() => {
             if (error.badKey) GM_setValue('acoustid-api-key', '');
             throw error;
         }
-        say(`${missing.length} of ${matched} submitted${discs}.`, 'ok');
+        say(`${missing.length} of ${matched} submitted.`, 'ok');
     }
-    tool.link.addEventListener('click', async event => {
-        event.preventDefault();
-        if (running) return;
-        running = true;
-        try { await run(); } catch (error) { tool.setStatus(error.message, 'bad'); }
-        running = false;
-    });
+    mbtbWs(`release/${gid}?inc=recordings+media`).then(({ media = [] }) => media.forEach((medium, at) => {
+        const many = media.length > 1;
+        const tool = mbtbUi.tool({ label: many ? `Submit AcoustIDs for medium ${at + 1}` : 'Submit AcoustIDs', order: 2.5 + at / 100,
+            title: `Send the fingerprints of ${many ? `medium ${at + 1}’s` : 'this release’s'} audio files to acoustid.org, for the recordings that lack them` });
+        const field = mbtbEl('input', { type: 'text', style: 'display:none;width:90%' });
+        tool.item.append(field);
+        let running = false;
+        tool.link.addEventListener('click', async event => {
+            event.preventDefault();
+            if (running) return;
+            running = true;
+            try { await run(at, tool, field); } catch (error) { tool.setStatus(error.message, 'bad'); }
+            running = false;
+        });
+    })).catch(error => console.warn('[MusicBrainz ToolBox] Submit AcoustIDs', error));
 })();
 
 // ---------------------------------------------------------------------------
