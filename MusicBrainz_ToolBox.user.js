@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.324
+// @version      1.0.325
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27131,6 +27131,118 @@ const mbtbMixed = (() => {
     // in its editor) or only the recordings (submitted from here).
     const [, kind, gid] = location.pathname.match(/^\/(artist)\/([0-9a-f-]{36})\/recordings\/?$/i)
         || location.pathname.match(/^\/(recording)\/([0-9a-f-]{36})\/?$/i) || [];
+    // An artist's aliases page lists every way the artist is credited: each
+    // mixed one is fixed through its own "Edit artist credit" form.
+    const aliasesOf = location.pathname.match(/^\/artist\/([0-9a-f-]{36})\/aliases\/?$/i)?.[1];
+    if (aliasesOf) {
+        const credits = [...document.querySelectorAll('#content table.tbl tbody tr')].flatMap(row => {
+            const edit = row.querySelector('a[href*="/credit/"][href$="/edit"]')?.getAttribute('href');
+            const text = row.cells[0]?.textContent.replace(/\s*\([^()]*\)\s*$/, '').trim();
+            return edit && wrong(text) ? [{ edit, text }] : [];
+        });
+        if (!credits.length) return;
+        let listed = false;
+        const bar = mbtbTrackBar({ label: `Fix mixed letters (${credits.length})`, order: 6,
+            title: 'Fix artist credits that mix Latin and Cyrillic letters',
+            onOpen: () => {
+                if (listed) return;
+                listed = true;
+                const lists = mbtbEl('div', {}, column('Artist credits', credits.map(credit => ({ ...credit,
+                    text: mbtbEl('a', { href: credit.edit }, `${credit.text} → ${mbtbMixed.fix(credit.text)}`), old: credit.text })),
+                'Submit checked credits', (rows, button) => sendCredits(rows, button).catch(error => {
+                    bar.setStatus(error.message, 'bad');
+                    button.disabled = false;
+                })));
+                bar.set([null, lists]);
+                checkUses(lists).catch(error => bar.setStatus(error.message, 'bad'));
+            } });
+        // Titles of whatever uses a mixed credit: recordings are submitted
+        // here, the rest is opened in its editor.
+        async function checkUses(lists) {
+            const found = { 'release-group': new Map(), release: new Map(), recording: new Map(), track: new Map() };
+            let done = 0;
+            for (const { edit } of credits) {
+                bar.setStatus(`Checking uses ${++done}/${credits.length}...`);
+                const id = edit.match(/\/credit\/(\d+)\//)[1];
+                for (const [type, items] of Object.entries(found)) {
+                    for (let page = 1, last = 1; page <= last; page++) {
+                        const response = await mbtbAnswer(`/artist-credit/${id}/${type}?page=${page}`);
+                        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                        for (const link of doc.querySelectorAll('.pagination a[href*="page="]')) {
+                            last = Math.max(last, Number(new URL(link.getAttribute('href'), location.origin).searchParams.get('page')) || 1);
+                        }
+                        for (const link of doc.querySelectorAll(`li a[href^="/${type}/"]`)) {
+                            const title = link.textContent.trim();
+                            if (wrong(title)) items.set(link.getAttribute('href').split('/')[2], title);
+                        }
+                    }
+                }
+            }
+            const editors = new Map();
+            for (const type of ['release-group', 'release']) {
+                for (const [id, title] of found[type]) editors.set(`/${type}/${id}/edit`, title);
+            }
+            // A track is edited in its release's editor.
+            for (const [id, title] of found.track) {
+                const release = (await mbtbAnswer(`/track/${id}`)).url.match(/\/release\/([0-9a-f-]{36})/)?.[1];
+                if (release) editors.set(editorUrl(release), title);
+            }
+            const recordings = [...found.recording].map(([id, title]) => ({ id, title,
+                text: mbtbEl('a', { href: `/recording/${id}` }, `${title} → ${mbtbMixed.fix(title)}`) }));
+            if (editors.size) lists.append(column('Titles', [...editors].map(([path, title]) => ({ path,
+                text: mbtbEl('a', { href: path }, `${title} → ${mbtbMixed.fix(title)}`) })), 'Edit checked', rows => rows.forEach(({ path }) => {
+                if (typeof GM_openInTab === 'function') GM_openInTab(location.origin + path, { active: false, insert: true });
+                else window.open(path);
+            })));
+            if (recordings.length) lists.append(column('Recordings', recordings, 'Submit checked recordings', (rows, button) => {
+                if (!rows.length) return;
+                button.disabled = true;
+                bar.setStatus('Submitting...');
+                mbtbCreateEdits(rows.map(({ id, title }) => ({ edit_type: 72, to_edit: id, name: mbtbMixed.fix(title) })),
+                    fixedNote('').replace(WHAT, `${WHAT}:\n${rows.map(({ title }) => `${title} → ${mbtbMixed.fix(title)}`).join('\n')}`))
+                    .then(({ skipped }) => bar.setStatus(`${rows.length - skipped} submitted` + (skipped ? `, ${skipped} already pending` : ''), 'ok'))
+                    .catch(error => { bar.setStatus(error.message, 'bad'); button.disabled = false; });
+            }));
+            bar.setStatus(editors.size || recordings.length ? '' : 'No mixed titles in their uses', 'ok');
+        }
+        async function sendCredits(rows, button) {
+            if (!rows.length) return;
+            button.disabled = true;
+            let sent = 0, pending = 0, done = 0;
+            // Only open "Edit artist credit" edits: recording edits list the same names.
+            bar.setStatus('Checking open edits...');
+            const open = (await mbtbOpenEdits(`artist/${aliasesOf}`)).filter(item => item.kind.includes('edit-artist-credit'));
+            for (const { edit, old } of rows) {
+                bar.setStatus(`Submitting ${++done}/${rows.length}...`);
+                const wanted = [old, mbtbMixed.fix(old)].map(value => normalizeText(value).toLowerCase());
+                if (open.some(item => wanted.every(value => item.text.includes(value)))) { pending++; continue; }
+                const page = new DOMParser().parseFromString(await (await mbtbAnswer(edit)).text(), 'text/html');
+                const credit = [...page.querySelectorAll('#page p bdi')].find(item => item.querySelector('a[href^="/artist/"]'));
+                if (!credit) throw new Error('log in to MusicBrainz');
+                const names = [];
+                for (const node of credit.childNodes) {
+                    const link = node.nodeType === 1 && (node.matches('a') ? node : node.querySelector('a[href^="/artist/"]'));
+                    if (link) names.push({ gid: link.getAttribute('href').match(/[0-9a-f-]{36}/)[0], name: link.textContent, join: '' });
+                    else if (names.length) names[names.length - 1].join += node.textContent;
+                }
+                const body = new URLSearchParams();
+                for (const [i, part] of names.entries()) {
+                    const artist = await (await mbtbAnswer(`/ws/js/entity/${part.gid}`)).json();
+                    const field = `split-artist.artist_credit.names.${i}`;
+                    body.set(`${field}.name`, mbtbMixed.fix(part.name));
+                    body.set(`${field}.artist.name`, artist.name);
+                    body.set(`${field}.artist.id`, artist.id);
+                    body.set(`${field}.join_phrase`, part.join);
+                }
+                body.set('split-artist.edit_note', fixedNote('').replace(WHAT, `${WHAT}:\n${old} → ${mbtbMixed.fix(old)}`));
+                const response = await mbtbAnswer(edit, { method: 'POST', body });
+                if (!response.ok || /\/credit\/\d+\/edit/.test(response.url)) throw new Error(`MusicBrainz refused “${old}”`);
+                sent++;
+            }
+            bar.setStatus(`${sent} submitted` + (pending ? `, ${pending} already pending` : ''), 'ok');
+        }
+        return;
+    }
     if (!kind) {
         // Another page whose own name is mixed: it is fixed on its edit form.
         const own = location.pathname.match(/^\/(?:artist|release-group|work|label|event|place|series)\/[0-9a-f-]{36}\/?$/i);
