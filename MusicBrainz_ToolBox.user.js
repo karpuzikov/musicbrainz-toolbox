@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.339
+// @version      1.0.340
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23695,7 +23695,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             }
         });
     }
-    const label = 'Scan wrong recordings';
+    const label = 'Find wrong recordings';
     const title = 'Find tracks linked to a recording of another song (title or length too far apart)';
     const { link: button, status } = mbtbUi.tool({ label, order: release ? 5 : 10, title });
     const setLabel = text => { button.textContent = text; };
@@ -23710,7 +23710,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         running = true;
         stop = false;
         document.querySelectorAll('.mbtb-wrong-recording').forEach(element => element.remove());
-        setLabel('Stop scan');
+        setLabel('Stop');
         status.textContent = 'Scanning...';
         (artistPage ? scanArtist() : scanRelease())
             .catch(error => { status.textContent = `Scan failed: ${error.message}`; })
@@ -27201,7 +27201,7 @@ const mbtbMixed = (() => {
             const credited = credit(release) || tracks.some(credit);
             if (!left.length && !credited) return;
             const count = tracks.filter(track => left.includes(track.title) || credit(track)).length;
-            sidebarLink(`Fix mixed letters (${count || 1})`, 'Open the release editor to check and fix them', editorUrl(MBTB_RELEASE_ID));
+            sidebarLink(`Find mixed letters (${count || 1})`, 'Open the release editor to check and fix them', editorUrl(MBTB_RELEASE_ID));
         })().catch(warn);
         return;
     }
@@ -27236,7 +27236,7 @@ const mbtbMixed = (() => {
         }
         if (!credits.length) return;
         let listed = false;
-        const bar = mbtbTrackBar({ label: `Fix mixed letters (${credits.length})`, order: 6,
+        const bar = mbtbTrackBar({ label: `Find mixed letters (${credits.length})`, order: 6,
             title: 'Fix artist credits that mix Latin and Cyrillic letters',
             onOpen: () => {
                 if (listed) return;
@@ -27343,7 +27343,7 @@ const mbtbMixed = (() => {
         if (own) {
             const path = own[0].replace(/\/$/, '');
             unfixed(path.slice(1), [heading]).then(left => {
-                if (left.length) sidebarLink('Fix mixed letters', 'Open the edit form to fix the name', `${path}/edit`);
+                if (left.length) sidebarLink('Find mixed letters', 'Open the edit form to fix the name', `${path}/edit`);
             }).catch(warn);
         }
         return;
@@ -27380,7 +27380,7 @@ const mbtbMixed = (() => {
             .some(track => creditWrong(track['artist-credit']));
 
     let started = false;
-    const tool = mbtbTrackBar({ label: 'Fix mixed letters', order: 6,
+    const tool = mbtbTrackBar({ label: 'Find mixed letters', order: 6,
         title: 'Find titles that mix Latin and Cyrillic letters', onOpen: () => { if (!started) scan().catch(warn); } });
     async function scan() {
         started = true;
