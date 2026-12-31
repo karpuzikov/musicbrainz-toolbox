@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.323
+// @version      1.0.324
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27449,11 +27449,11 @@ const mbtbPrints = (() => {
             }
         }
         // A DJ-mix recording is not eligible for merging: said so by its
-        // disambiguation, or it is only on DJ-mix releases.
+        // disambiguation, or it is on any DJ-mix release.
         for (const recording of recordings) {
             const kinds = recording.releases.map(id => groups.get(id)).filter(Boolean);
             recording.mix = /\bdj.?mix\b/i.test(recording.comment)
-                || (kinds.length > 0 && kinds.every(group => (group['secondary-types'] || []).includes('DJ-mix')));
+                || kinds.some(group => (group['secondary-types'] || []).includes('DJ-mix'));
         }
         const prints = await mbtbPrints.tracksOf(recordings.map(recording => recording.id), text => tool.setStatus(`Reading ${text}...`));
         tool.setStatus('Comparing...');
