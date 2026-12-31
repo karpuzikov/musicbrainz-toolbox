@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.336
+// @version      1.0.337
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25118,7 +25118,7 @@ const MBTB_LAYOUT_SETTINGS = [
     ['link-icons', 'External links as site icons (sidebar and Relationships)', true],
     ['sidebar:buttons', 'Play on ListenBrainz and other scripts\' boxes', true, true],
     ['sidebar:editing', 'Editing links as tabs', true, true],
-    ['sidebar:subscriptions', 'Subscriptions links as tabs', true, true],
+    ['sidebar:subscriptions', 'Subscriptions links as tabs', false, false],
     ['sidebar:cover-art', 'Cover art', true, true],
     ['sidebar:information', 'Information', true, true],
     ['sidebar:additional-details', 'Additional details', true, true],
@@ -25516,7 +25516,8 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         #sidebar .mbtb-col:not(:has(> :not(.mbtb-hidden, script, a.listenbrainz-button))) { display: none; }
         #sidebar .mbtb-col h2 { font-size: 13px !important; margin: 0 0 3px !important; }
         #sidebar .mbtb-col > p { margin: 0 0 3px; }
-        #sidebar .mbtb-col:has(> .cover-art) { order: 1; margin-left: auto; max-width: 150px; }
+        #sidebar .mbtb-col:has(> h2.external-links) { order: 1; }
+        #sidebar .mbtb-col:has(> .cover-art) { order: 2; margin-left: auto; max-width: 150px; }
         #sidebar .cover-art img { max-width: 150px !important; max-height: 150px; }
         /* Tight tables: headings break before any row does. */
         table.mbtb-squeeze th { white-space: normal !important; }
