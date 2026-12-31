@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.335
+// @version      1.0.336
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25271,7 +25271,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         let column = null, last = null;
         for (const element of items) {
             const key = sectionOf.get(element);
-            if (!key || key === 'lastupdate') continue; // scripts, the date
+            if (!key || key === 'lastupdate' || key === 'release-events') continue; // scripts, moved below
             if (key !== last) {
                 const own = element.parentElement;
                 const next = own.classList.contains('mbtb-col') && own !== column && own.firstElementChild === element
@@ -25286,10 +25286,13 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             }
             if (element.parentElement !== column) column.append(element);
         }
-        // "Last updated" goes under the information, not into a column of its own.
-        const date = items.find(element => element.matches('p.lastupdate'));
+        // Release events and "Last updated" go under the information, in its column.
         const home = sidebar.querySelector(':scope > .mbtb-col > h2[class*="-information"]')?.parentElement || column;
-        if (date && home && home.lastElementChild !== date) home.append(date);
+        const under = [...items.filter(element => sectionOf.get(element) === 'release-events'),
+            ...items.filter(element => element.matches('p.lastupdate'))];
+        if (home && under.some((element, at) => home.children[home.children.length - under.length + at] !== element)) {
+            home.append(...under);
+        }
         sidebar.querySelectorAll(':scope > .mbtb-col:empty').forEach(empty => empty.remove());
     }
     function apply() {
