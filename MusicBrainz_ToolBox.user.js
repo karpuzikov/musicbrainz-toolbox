@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.358
+// @version      1.0.359
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9034,7 +9034,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 const prints = read.filter(Boolean);
                 const perRow = stopRequested ? [] : filesForRows(rows, prints);
                 if (perRow.some(Boolean)) keepPrints(Array.from(rows, (row, i) => perRow[i]
-                    && { duration: perRow[i].duration, fingerprint: perRow[i].fingerprint }));
+                    && { duration: perRow[i].duration, fingerprint: perRow[i].fingerprint, prints: perRow[i].prints }));
                 for (const [i, row] of rows.entries()) {
                     if (stopRequested) break;
                     if (!trackRowsUnchanged(rows)) throw new Error('The track order changed.');
@@ -9383,7 +9383,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     say(`Loading artists ${i + 1}/${prints.length}`);
                     try { recording = { ...recording, ...await mbtbWs(`recording/${recording.id}?inc=artist-credits`) }; } catch { /* keep tags as the fallback */ }
                 }
-                entries.push({ recording, tags, seconds: print.duration, print: { duration: print.duration, fingerprint: print.fingerprint } });
+                entries.push({ recording, tags, seconds: print.duration, print: { duration: print.duration, fingerprint: print.fingerprint, prints: print.prints } });
             }
             const linked = await fillTracks(medium, entries,
                 'Filled the tracklist from existing recordings found by AcoustID (fingerprints of the release’s audio files), using Recording Matcher.');
@@ -26920,6 +26920,70 @@ async function mbtbAcoustidLookup(key, print) {
     }
 }
 
+// A recording's annotation names the AcoustIDs an editor has checked against an
+// own copy ("AcoustID <id> manually confirmed"). Returns why these fingerprint
+// values are not that audio, or '' when they are or nothing is confirmed yet.
+async function mbtbNotConfirmedAudio(recording, print) {
+    const { annotation } = await mbtbWs(`recording/${recording}?inc=annotation`);
+    const tracks = [...(annotation || '').matchAll(/AcoustID ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) manually confirmed/gi)]
+        .map(match => match[1]);
+    let best = 0;
+    for (const track of tracks) {
+        const info = await mbtbPrints.trackInfo(track);
+        if (!info.data.length || !print.prints?.length) continue;
+        const [, minutes, rest] = /(\d+):(\d\d)$/.exec(info.length) || [];
+        const length = minutes === undefined ? null : Number(minutes) * 60 + Number(rest);
+        if (mbtbPrints.coverage(print.prints, info.data) >= 0.9 && (length === null || Math.abs(length - print.duration) <= 7)) return '';
+        best = Math.max(best, mbtbPrints.similarity(print.prints, info.data));
+    }
+    return tracks.length ? `${Math.round(best * 100)} % like the confirmed AcoustID` : '';
+}
+
+// Adds AcoustIDs to the recording's annotation, through MusicBrainz's own form.
+// Returns '' when done, else what stands in the way.
+async function mbtbNoteAcoustids(recording, tracks) {
+    const path = `/recording/${recording}/edit_annotation`;
+    const response = await mbtbAnswer(path);
+    const form = new DOMParser().parseFromString(await response.text(), 'text/html')
+        .querySelector('textarea[name="edit-annotation.text"]')?.form;
+    if (!form) return 'annotation not saved: sign in at MusicBrainz';
+    const body = new URLSearchParams([...form.querySelectorAll('input[type="hidden"][name]')].map(field => [field.name, field.value]));
+    const old = form.querySelector('textarea[name="edit-annotation.text"]').value.replace(/\s+$/, '');
+    const lines = tracks.filter(track => !old.includes(`${track} manually confirmed`))
+        .map(track => `AcoustID ${track} manually confirmed as correct for this recording (matches an editor's own copy).`);
+    if (!lines.length) return '';
+    body.set('edit-annotation.text', [old, ...lines].filter(Boolean).join('\n'));
+    body.set('edit-annotation.changelog', 'Record the confirmed AcoustID. Script: https://github.com/karpuzikov/musicbrainz-toolbox');
+    const sent = await mbtbAnswer(path, { method: 'POST', body });
+    return sent.ok && !/\/(edit_annotation|login)$/.test(new URL(sent.url || path, location.origin).pathname)
+        ? '' : `annotation not saved (${sent.status})`;
+}
+
+// After a submission: waits until AcoustID has given each fingerprint its ID
+// (asked every second), then notes it in the recording's annotation. `items` are
+// the submitted ones, in order. Returns what went wrong, or ''.
+async function mbtbNoteSubmitted(key, answer, items) {
+    const waiting = new Map((answer.submissions || []).map((sent, i) => [sent.id, items[Number(sent.index ?? i)]]));
+    let problem = '';
+    while (waiting.size) {
+        let status = null;
+        try {
+            const query = [...waiting.keys()].map(id => `id=${id}`).join('&');
+            const response = await fetch(`https://api.acoustid.org/v2/submission_status?format=json&client=${encodeURIComponent(key)}&${query}`,
+                { signal: AbortSignal.timeout(30000) });
+            if (response.ok) status = await response.json();
+        } catch { /* no answer yet: retried */ }
+        for (const sent of status?.submissions || []) {
+            const item = waiting.get(sent.id);
+            if (!item || !sent.result?.id) continue;
+            waiting.delete(sent.id);
+            problem = await mbtbNoteAcoustids(item.recording, [sent.result.id]) || problem;
+        }
+        if (waiting.size) await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    return problem;
+}
+
 // ---------------------------------------------------------------------------
 // Mixed-script words: Latin letters inside Cyrillic words (and the reverse),
 // after "MusicBrainz Ukrainian mixed-script detector" (MIT,
@@ -29892,7 +29956,7 @@ const mbtbTicks = (() => {
                     { method: 'POST', body: new URLSearchParams(fields), signal: AbortSignal.timeout(30000) });
                 if (response.status < 500 && response.status !== 429) answer = await response.json();
             } catch { /* no answer yet: retried */ }
-            if (answer?.status === 'ok') return;
+            if (answer?.status === 'ok') return answer;
             if (answer?.error && answer.error.code !== 14) {
                 throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badUser: answer.error.code === 6 });
             }
@@ -29900,9 +29964,11 @@ const mbtbTicks = (() => {
         }
     }
 
-    function offer(key, missing) {
+    function offer(key, missing, held) {
+        const heldText = held.length ? ` Not sent: ${held.join(', ')}.` : '';
         const status = mbtbEl('span', { className: 'mbtb-submit-status', role: 'status' });
         const many = missing.length === 1 ? '' : 's';
+        status.textContent = heldText.trim();
         const button = mbtbIconButton('tick', `Submit ${missing.length} AcoustID${many}`,
             `Send your files' fingerprints to acoustid.org for: ${missing.map(item => item.title).join(', ')}`, submit);
         const field = mbtbEl('input', { type: 'text', hidden: true, placeholder: 'AcoustID user key',
@@ -29927,10 +29993,12 @@ const mbtbTicks = (() => {
                 fields[`mbid.${i}`] = item.recording;
             });
             try {
-                await send(fields);
+                const answer = await send(fields);
                 forget(key);
                 button.remove();
-                status.textContent = `${missing.length} AcoustID${many} submitted.`;
+                status.textContent = `${missing.length} AcoustID${many} submitted, noting them…${heldText}`;
+                const problem = await mbtbNoteSubmitted(fields.client, answer, missing);
+                status.textContent = `${missing.length} AcoustID${many} submitted${problem ? `, ${problem}` : ''}.${heldText}`;
             } catch (error) {
                 if (error.badUser) GM_setValue('acoustid-user-key', '');
                 button.hidden = false;
@@ -29947,6 +30015,7 @@ const mbtbTicks = (() => {
         };
         attach();
         new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
+        if (!missing.length) { button.hidden = true; return; }
         if (GM_getValue('acoustid-user-key', '')) submit();
     }
 
@@ -29967,16 +30036,18 @@ const mbtbTicks = (() => {
         }
         if (!found) return;
         const [key, entry] = found;
-        const missing = [];
+        const missing = [], held = [];
         for (const [i, print] of entry.prints.entries()) {
             const recording = tracks[i].recording?.id;
             if (!print || !recording) continue;
             const results = await mbtbAcoustidLookup(GM_getValue('acoustid-api-key', ''), print);
             if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
-            missing.push({ ...print, recording, title: tracks[i].title });
+            const other = await mbtbNotConfirmedAudio(recording, print);
+            if (other) held.push(`${tracks[i].title} (${other})`);
+            else missing.push({ ...print, recording, title: tracks[i].title });
         }
-        if (missing.length) offer(key, missing);
-        else forget(key);
+        if (missing.length || held.length) offer(key, missing, held);
+        if (!missing.length) forget(key);
     })().catch(error => console.warn('[MusicBrainz ToolBox] AcoustID submission not offered', error));
 })();
 
@@ -30124,7 +30195,7 @@ const mbtbTicks = (() => {
                     { method: 'POST', body: new URLSearchParams(fields), signal: AbortSignal.timeout(30000) });
                 if (response.status < 500 && response.status !== 429) answer = await response.json();
             } catch { /* no answer yet: retried */ }
-            if (answer?.status === 'ok') return;
+            if (answer?.status === 'ok') return answer;
             if (answer?.error && answer.error.code !== 14) {
                 throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badUser: answer.error.code === 6, badKey: answer.error.code === 4 });
             }
@@ -30161,17 +30232,23 @@ const mbtbTicks = (() => {
             }
         }
         const paired = pair(media, at, [...groups.values()]);
-        const missing = [];
+        const missing = [], held = [];
         let matched = 0;
-        for (const { print, recording } of paired) {
+        for (const [at, { print, recording }] of paired.entries()) {
             if (!recording) continue;
             matched++;
             say(`Checking ${matched}/${paired.length}`);
             const results = await mbtbAcoustidLookup(key, print);
             if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
-            missing.push({ ...print, recording });
+            const other = await mbtbNotConfirmedAudio(recording, print);
+            if (other) held.push(`track ${at + 1} (${other})`);
+            else missing.push({ ...print, recording });
         }
-        if (!missing.length) { say(`All ${matched} fingerprints are already on AcoustID.`, 'ok'); return; }
+        const heldText = held.length ? ` Not sent: ${held.join(', ')}.` : '';
+        if (!missing.length) {
+            say(held.length ? heldText.trim() : `All ${matched} fingerprints are already on AcoustID.`, held.length ? 'bad' : 'ok');
+            return;
+        }
         say(`Submitting ${missing.length}…`);
         const fields = { client: key, user, format: 'json' };
         missing.forEach((item, i) => {
@@ -30179,14 +30256,17 @@ const mbtbTicks = (() => {
             fields[`fingerprint.${i}`] = item.fingerprint;
             fields[`mbid.${i}`] = item.recording;
         });
+        let answer;
         try {
-            await send(fields);
+            answer = await send(fields);
         } catch (error) {
             if (error.badUser) GM_setValue('acoustid-user-key', '');
             if (error.badKey) GM_setValue('acoustid-api-key', '');
             throw error;
         }
-        say(`${missing.length} of ${matched} submitted.`, 'ok');
+        say(`${missing.length} of ${matched} submitted, noting them…${heldText}`);
+        const problem = await mbtbNoteSubmitted(key, answer, missing);
+        say(`${missing.length} of ${matched} submitted${problem ? `, ${problem}` : ''}.${heldText}`, problem || held.length ? 'bad' : 'ok');
     }
     mbtbWs(`release/${gid}?inc=recordings+media`).then(({ media = [] }) => media.forEach((medium, at) => {
         const many = media.length > 1;
@@ -30742,7 +30822,7 @@ const mbtbTicks = (() => {
                 if (problem) return failed(problem);
             }
             status.textContent = 'saving annotation…';
-            const problem = await annotate(confirmed.filter(item => !item.tick?.checked).map(item => item.track));
+            const problem = await mbtbNoteAcoustids(page[1], confirmed.filter(item => !item.tick?.checked).map(item => item.track));
             if (problem) return failed(problem);
             location.reload();
         });
@@ -30799,26 +30879,6 @@ const mbtbTicks = (() => {
             }
             pick.disabled = false;
         });
-    }
-
-    // Adds the confirmed AcoustIDs under the recording's annotation, through
-    // MusicBrainz's own form. Returns '' when done, else what stands in the way.
-    async function annotate(tracks) {
-        const path = `/recording/${page[1]}/edit_annotation`;
-        const response = await mbtbAnswer(path);
-        const form = new DOMParser().parseFromString(await response.text(), 'text/html')
-            .querySelector('textarea[name="edit-annotation.text"]')?.form;
-        if (!form) return 'annotation not saved: sign in at MusicBrainz';
-        const body = new URLSearchParams([...form.querySelectorAll('input[type="hidden"][name]')].map(field => [field.name, field.value]));
-        const old = form.querySelector('textarea[name="edit-annotation.text"]').value.replace(/\s+$/, '');
-        const lines = tracks.filter(track => !old.includes(`${track} manually confirmed`))
-            .map(track => `AcoustID ${track} manually confirmed as correct for this recording (matches an editor's own copy).`);
-        if (!lines.length) return '';
-        body.set('edit-annotation.text', [old, ...lines].filter(Boolean).join('\n'));
-        body.set('edit-annotation.changelog', 'Record the confirmed AcoustID. Script: https://github.com/karpuzikov/musicbrainz-toolbox');
-        const sent = await mbtbAnswer(path, { method: 'POST', body });
-        return sent.ok && !/\/(edit_annotation|login)$/.test(new URL(sent.url || path, location.origin).pathname)
-            ? '' : `annotation not saved (${sent.status})`;
     }
 
     function acoustid(method, url, data) {
