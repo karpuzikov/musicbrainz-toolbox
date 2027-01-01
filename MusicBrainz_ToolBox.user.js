@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.384
+// @version      1.0.385
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27053,22 +27053,22 @@ function mbtbNotePlan(box, changes) {
     const notes = mbtbEl('div', { style: 'margin-top:8px;font-style:italic' }, heading('Notes'),
         mbtbEl('div', { style: 'display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px' },
             ...(confirm.length ? row('Annotation edit', MBTB_ANNOTATION_NOTE) : []),
-            ...unlink.flatMap(entry => row(`Unlink ${short(entry.track)}`, mbtbUnlinkNote(entry.pct)))));
+            ...unlink.flatMap(entry => [...row(`Unlink ${short(entry.track)}`, mbtbUnlinkNote(entry.pct)),
+                ...(entry.bad ? row('Annotation edit', MBTB_UNCONFIRM_NOTE) : [])])));
     body.replaceChildren(...[annotation, notes].filter(Boolean));
 }
 
-// Adds lines to an entity's annotation, through MusicBrainz's own form, after any
-// text already there. Each entry is { id, line }; an id already confirmed is not
-// added twice. Returns '' when done, else what stands in the way.
-async function mbtbAnnotate(entity, entries, changelog) {
+// Saves an entity's annotation through MusicBrainz's own form, as change() makes
+// it from the current text (null: nothing to change). Returns '' when done, else
+// what stands in the way.
+async function mbtbEditAnnotation(entity, change, changelog) {
     const path = `/${entity}/edit_annotation`;
     const response = await mbtbAnswer(path);
     const form = new DOMParser().parseFromString(await response.text(), 'text/html')
         .querySelector('textarea[name="edit-annotation.text"]')?.form;
     if (!form) return 'annotation not saved: sign in at MusicBrainz';
     const body = new URLSearchParams([...form.querySelectorAll('input[type="hidden"][name]')].map(field => [field.name, field.value]));
-    const old = form.querySelector('textarea[name="edit-annotation.text"]').value;
-    const text = mbtbWithLines(old, entries);
+    const text = change(form.querySelector('textarea[name="edit-annotation.text"]').value);
     if (text === null) return '';
     body.set('edit-annotation.text', text);
     body.set('edit-annotation.changelog', changelog);
@@ -27076,6 +27076,19 @@ async function mbtbAnnotate(entity, entries, changelog) {
     return sent.ok && !/\/(edit_annotation|login)$/.test(new URL(sent.url || path, location.origin).pathname)
         ? '' : `annotation not saved (${sent.status})`;
 }
+
+// Adds lines to an annotation, after any text already there. Each entry is
+// { id, line }; an id already confirmed is not added twice.
+const mbtbAnnotate = (entity, entries, changelog) =>
+    mbtbEditAnnotation(entity, old => mbtbWithLines(old, entries), changelog);
+
+// Takes back the "confirmed" lines of AcoustIDs that turned out to be other audio.
+const MBTB_UNCONFIRM_NOTE = 'Remove a wrongly confirmed AcoustID: its audio is 75 % or less like this recording. ' +
+    'Script: https://github.com/karpuzikov/musicbrainz-toolbox';
+const mbtbUnconfirm = (recording, tracks) => mbtbEditAnnotation(`recording/${recording}`, old => {
+    const kept = old.split('\n').filter(line => !tracks.some(track => line.includes(`${track} manually confirmed`)));
+    return kept.length < old.split('\n').length ? kept.join('\n').trim() : null;
+}, MBTB_UNCONFIRM_NOTE);
 
 // The annotation with the missing lines appended, or null when none is missing.
 function mbtbWithLines(old, entries) {
@@ -30558,10 +30571,10 @@ const mbtbTicks = (() => {
             const box = mbtbEl('span', { className: 'mbtb-acid-report mbtb-acid-list', style: 'display:block' });
             box.dataset.medium = at;
             for (const other of item.all) {
-                const wrong = item.wrong.some(entry => entry.track === other.track);
+                const listed = item.wrong.find(entry => entry.track === other.track), wrong = Boolean(listed);
                 // Every one under 75 % is ticked; a closer one may be the same
                 // song from another copy.
-                const tick = mbtbEl('input', { type: 'checkbox', checked: wrong && other.pct < 75, style: 'margin:0 4px 0 0;vertical-align:middle' });
+                const tick = mbtbEl('input', { type: 'checkbox', checked: wrong && (other.pct < 75 || listed.bad), style: 'margin:0 4px 0 0;vertical-align:middle' });
                 tick.setAttribute('aria-label', `Unlink ${other.track}`);
                 // Nothing to unlink: the box only keeps the lines level.
                 if (!wrong) { tick.disabled = true; tick.style.visibility = 'hidden'; }
@@ -30572,7 +30585,7 @@ const mbtbTicks = (() => {
                     // A length that is off is the reason, even when the audio agrees.
                     ...(other.long ? [' · ', mbtbEl('span', { style: `color:${mbtbMatchColor(75)}` }, other.long)] : []));
                 box.append(line);
-                if (wrong) ticks.push({ tick, line, item, ...other });
+                if (wrong) ticks.push({ tick, line, item, ...other, bad: listed.bad });
             }
             (row.querySelector('td.mbtb-acoustid') || row.querySelector('td:nth-child(2)')).append(box);
         }
@@ -30590,6 +30603,10 @@ const mbtbTicks = (() => {
                 }
                 entry.tick.disabled = true;
                 entry.line.style.textDecoration = 'line-through';
+                if (entry.bad) {
+                    const failed = await mbtbUnconfirm(entry.item.recording, [entry.track]);
+                    if (failed) return { done: `${n + 1} unlinked`, problem: failed };
+                }
                 entry.item.linked = entry.item.linked.filter(track => track !== entry.track);
                 mbtbRecCache.put({ [entry.item.recording]: entry.item.linked }, 'a');
             }
@@ -30686,9 +30703,13 @@ const mbtbTicks = (() => {
             wrong += item.wrong.length;
             say(`Reading annotations ${n + 1}/${checked.length}`);
             const annotation = (await mbtbWs(`recording/${item.recording}?inc=annotation`)).annotation || '';
-            // A confirmed AcoustID is never offered for unlinking.
+            // A confirmed AcoustID is never offered for unlinking, unless it is 75 %
+            // or less while another confirmed one is this audio: it cannot be both.
+            const confirmed = other => annotation.includes(`${other.track} manually confirmed`);
+            const proven = item.all.some(other => confirmed(other) && other.pct > 75);
             wrong -= item.wrong.length;
-            item.wrong = item.wrong.filter(other => !annotation.includes(`${other.track} manually confirmed`));
+            for (const other of item.wrong) other.bad = proven && confirmed(other) && other.pct <= 75;
+            item.wrong = item.wrong.filter(other => !confirmed(other) || other.bad);
             wrong += item.wrong.length;
             item.lines = [item.track, ...item.right].filter(track => !track || !annotation.includes(`${track} manually confirmed`));
             if (!item.known) item.lines[0] = '';
@@ -30700,7 +30721,7 @@ const mbtbTicks = (() => {
             for (const track of linked.get(conflict.recording) || []) conflict.all.push(await compared(conflict.print, track));
         }
         report([...checked, ...conflicts], tool, at);
-        const others = checked.flatMap(item => item.wrong.map(other => other.pct < 75));
+        const others = checked.flatMap(item => item.wrong.map(other => other.pct < 75 || other.bad));
         const different = others.filter(Boolean).length, partly = others.length - different;
         const idle = !missing.length && !different && !conflicts.length && !checked.some(item => item.lines.length);
         const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length} of ${matched} already on AcoustID.`,
@@ -31503,6 +31524,9 @@ const mbtbTicks = (() => {
                 if (problem) return failed(problem);
             }
             status.textContent = 'saving annotation…';
+            const taken = wrong.filter(item => item.bad).map(item => item.track);
+            const removed = taken.length ? await mbtbUnconfirm(page[1], taken) : '';
+            if (removed) return failed(removed);
             const problem = await mbtbNoteAcoustids(page[1], confirmed.filter(item => !item.tick?.checked).map(item => item.track));
             if (problem) return failed(problem);
             location.reload();
@@ -31515,7 +31539,7 @@ const mbtbTicks = (() => {
                 item.note?.remove();
                 item.note = null;
                 if (apply.hidden) continue;
-                const plan = item.tick?.checked ? { unlink: [{ track: item.track, pct: item.score }] }
+                const plan = item.tick?.checked ? { unlink: [{ track: item.track, pct: item.score, bad: item.bad }] }
                     : confirmed.includes(item) && !annotated.includes(`${item.track} manually confirmed`)
                         ? { confirm: [item.track] } : null;
                 if (!plan) continue;
@@ -31577,7 +31601,11 @@ const mbtbTicks = (() => {
                     apply.hidden = true;
                     status.textContent = 'not the confirmed audio: run Submit AcoustIDs on its release to relink';
                 }
-                for (const item of known) if (item.tick) item.tick.checked = false;
+                const proven = known.some(item => confirmed.includes(item));
+                for (const item of known) {
+                    item.bad = proven && !confirmed.includes(item) && item.score <= 75;
+                    if (item.tick) item.tick.checked = item.bad;
+                }
                 apply.textContent = label();
                 show();
             } catch (error) {
