@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.382
+// @version      1.0.383
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25595,6 +25595,8 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         #sidebar .mbtb-col:not(:has(> :not(.mbtb-hidden, script, a.listenbrainz-button))) { display: none; }
         #sidebar .mbtb-col h2 { font-size: 13px !important; margin: 0 0 3px !important; }
         #sidebar .mbtb-col > p { margin: 0 0 3px; }
+        /* The full list stands in for the column's short summary. */
+        td.mbtb-acoustid:has(> .mbtb-acid-list) > :not(.mbtb-acid-list) { display: none !important; }
         /* A grid, so the column is as wide as a label and its value side by side. */
         #sidebar.mbtb-top .mbtb-col dl.properties { display: grid; grid-template-columns: max-content auto; column-gap: 4px; }
         #sidebar.mbtb-top .mbtb-col dl.properties > dt { float: none; grid-column: 1; margin: 0; }
@@ -30513,31 +30515,36 @@ const mbtbTicks = (() => {
         });
         entries.forEach(entry => entry.tick.addEventListener('change', tool.apply.show));
     }
-    // Under each track: the AcoustIDs on its recording that are not the file's
-    // audio, ticked, with one button that unlinks the ticked ones.
+    // Under each track: every AcoustID on its recording with how much of it is
+    // the file's audio. Those that are not are ticked or tickable, with one
+    // button that unlinks the ticked ones.
     function report(items, tool, at) {
         document.querySelectorAll(`.mbtb-acid-report[data-medium="${at}"], .mbtb-track-note[data-medium="${at}"]`)
             .forEach(node => node.remove());
         const ticks = [];
         for (const item of items) {
-            if (!item.wrong.length) continue;
+            if (!item.all.length) continue;
             const row = (document.querySelector(`#content table.medium a[href*="/track/${item.source?.id}"]`) ||
                 document.querySelector(`#content table.medium a[href*="/recording/${item.recording}"]`))?.closest('tr');
             if (!row) continue;
-            const box = mbtbEl('span', { className: 'mbtb-acid-report', style: 'display:block' });
+            const box = mbtbEl('span', { className: 'mbtb-acid-report mbtb-acid-list', style: 'display:block' });
             box.dataset.medium = at;
-            for (const other of item.wrong) {
+            for (const other of item.all) {
+                const wrong = item.wrong.some(entry => entry.track === other.track);
                 // Every one under 75 % is ticked; a closer one may be the same
                 // song from another copy.
-                const tick = mbtbEl('input', { type: 'checkbox', checked: other.pct < 75, style: 'margin:0 4px 0 0;vertical-align:middle' });
+                const tick = mbtbEl('input', { type: 'checkbox', checked: wrong && other.pct < 75, style: 'margin:0 4px 0 0;vertical-align:middle' });
                 tick.setAttribute('aria-label', `Unlink ${other.track}`);
-                const line = mbtbEl('label', { style: 'display:block;white-space:nowrap' }, tick,
+                // Nothing to unlink: the box only keeps the lines level.
+                if (!wrong) { tick.disabled = true; tick.style.visibility = 'hidden'; }
+                const line = mbtbEl(wrong ? 'label' : 'span', { style: 'display:block;white-space:nowrap' }, tick,
                     mbtbEl('a', { href: `https://acoustid.org/track/${other.track}`, target: '_blank', title: other.track }, other.track.slice(0, 8)),
-                    ' ', mbtbEl('span', { style: `color:${mbtbMatchColor(other.pct)}` }, `${other.pct} % match`),
+                    ' ', other.pct === null ? 'no fingerprint'
+                        : mbtbEl('span', { style: `color:${mbtbMatchColor(other.pct)}` }, `${other.pct} % match`),
                     // A length that is off is the reason, even when the audio agrees.
                     ...(other.long ? [' · ', mbtbEl('span', { style: `color:${mbtbMatchColor(75)}` }, other.long)] : []));
                 box.append(line);
-                ticks.push({ tick, line, item, ...other });
+                if (wrong) ticks.push({ tick, line, item, ...other });
             }
             (row.querySelector('td.mbtb-acoustid') || row.querySelector('td:nth-child(2)')).append(box);
         }
@@ -30634,19 +30641,20 @@ const mbtbTicks = (() => {
             if (!own) missing.push({ ...print, recording, item });
         }
         // Every other AcoustID on these recordings against the file's audio.
-        const linked = await mbtbPrints.tracksOf(checked.map(item => item.recording), say);
+        const linked = await mbtbPrints.tracksOf([...checked, ...conflicts].map(item => item.recording), say);
+        const compared = async (print, track) => {
+            const match = mbtbSameAudio(print, await mbtbPrints.trackInfo(track));
+            return { track, same: match?.same, pct: match ? match.pct : null, long: match?.long || '' };
+        };
         let wrong = 0;
         for (const [n, item] of checked.entries()) {
             say(`Comparing ${n + 1}/${checked.length}`);
             item.linked = linked.get(item.recording) || [];
-            item.wrong = [];
-            item.right = [];
-            for (const track of item.linked) {
-                if (track === item.track) continue;
-                const match = mbtbSameAudio(item.print, await mbtbPrints.trackInfo(track));
-                if (match?.same) item.right.push(track);
-                else if (match) item.wrong.push({ track, pct: match.pct, long: match.long });
-            }
+            item.all = [];
+            for (const track of item.linked) item.all.push(await compared(item.print, track));
+            const others = item.all.filter(other => other.track !== item.track);
+            item.right = others.filter(other => other.same).map(other => other.track);
+            item.wrong = others.filter(other => other.pct !== null && !other.same);
             wrong += item.wrong.length;
             say(`Reading annotations ${n + 1}/${checked.length}`);
             const annotation = (await mbtbWs(`recording/${item.recording}?inc=annotation`)).annotation || '';
@@ -30657,7 +30665,13 @@ const mbtbTicks = (() => {
             item.lines = [item.track, ...item.right].filter(track => !track || !annotation.includes(`${track} manually confirmed`));
             if (!item.known) item.lines[0] = '';
         }
-        report(checked, tool, at);
+        // A track on the wrong recording shows its numbers too; nothing to tick.
+        for (const conflict of conflicts) {
+            conflict.all = [];
+            conflict.wrong = [];
+            for (const track of linked.get(conflict.recording) || []) conflict.all.push(await compared(conflict.print, track));
+        }
+        report([...checked, ...conflicts], tool, at);
         const others = checked.flatMap(item => item.wrong.map(other => other.pct < 75));
         const different = others.filter(Boolean).length, partly = others.length - different;
         const idle = !missing.length && !different && !conflicts.length && !checked.some(item => item.lines.length);
