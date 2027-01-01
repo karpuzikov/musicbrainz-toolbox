@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.350
+// @version      1.0.351
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24865,7 +24865,7 @@ function mbtbArtRank(ticked) {
 // "Paste credits" in any artist credit editor. Credits are read from the page
 // (credited names and join phrases as shown).
 (() => {
-    if (!MBTB_ON_MB || !/^\/(?:release\/[0-9a-f-]{36}(?:\/disc\/\d+)?\/?|artist\/[0-9a-f-]{36}(?:\/[a-z-]+)?\/?)$/i.test(location.pathname)) return;
+    if (!MBTB_ON_MB || !/^\/(?:release\/[0-9a-f-]{36}(?:\/disc\/\d+)?\/?|(?:artist|release-group|recording)\/[0-9a-f-]{36}(?:\/[a-z-]+)?\/?)$/i.test(location.pathname)) return;
     const entities = new Map();
     const entity = gid => {
         if (!entities.has(gid)) {
