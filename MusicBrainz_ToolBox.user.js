@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.383
+// @version      1.0.384
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -531,7 +531,16 @@ async function mbtbOpenEdits(entity) {
             const links = [...details.querySelectorAll('a[href]')].map(a => a.getAttribute('href'));
             const video = [...details.querySelectorAll('tr')].some(row => row.querySelector(':scope > th')?.textContent.trim() === 'Video:'
                 && row.querySelector(':scope > td.new')?.textContent.trim() === 'Yes');
-            edits.push({ id, kind: block.querySelector('.edit-header')?.className || '', links, video,
+            // A medium edit's "Recordings" table (#, old, new): which recording
+            // a track is moving off, and to which. No new one yet: to be created.
+            const moves = [...details.querySelectorAll('table.tbl')]
+                .filter(table => table.querySelectorAll('thead th').length === 3 && table.querySelector('thead th.pos'))
+                .flatMap(table => [...table.querySelectorAll('tbody tr')].map(row => {
+                    const [from, to] = [1, 2].map(at => row.children[at]?.querySelector('a[href^="/recording/"]')
+                        ?.getAttribute('href').split('/')[2] || null);
+                    return { from, to };
+                }));
+            edits.push({ id, kind: block.querySelector('.edit-header')?.className || '', links, video, moves,
                 // Only the editor's own open edits offer to be cancelled.
                 cancel: Boolean(block.querySelector(`a[href*="/edit/${id}/cancel"]`)),
                 text: normalizeText(`${details.textContent} ${links.join(' ')}`).toLowerCase(),
@@ -26924,8 +26933,9 @@ function mbtbSameAudio(print, info) {
     const [, minutes, rest] = /(\d+):(\d\d)$/.exec(info.length) || [];
     const length = minutes === undefined ? null : Number(minutes) * 60 + Number(rest);
     const off = length !== null && Math.abs(length - print.duration) > 7;
-    return { same: mbtbPrints.coverage(print.prints, info.data) >= 0.9 && !off, long: off ? `${minutes}:${rest}` : '',
-        pct: Math.round(Math.max(0, mbtbPrints.similarity(print.prints, info.data)) * 100) };
+    const pct = Math.round(Math.max(0, mbtbPrints.similarity(print.prints, info.data)) * 100);
+    // 75 % or less is other audio, however evenly it is spread.
+    return { same: pct > 75 && mbtbPrints.coverage(print.prints, info.data) >= 0.9 && !off, long: off ? `${minutes}:${rest}` : '', pct };
 }
 
 // AcoustID's own confirmation form, filled in and sent with the user's sign-in
@@ -30442,9 +30452,27 @@ const mbtbTicks = (() => {
             if (!source?.id) continue;
             const length = (source.length || 0) / 1000;
             let target = null;
+            // An open edit may already move this track, here or on another
+            // release: then nothing is created a second time.
+            const open = await mbtbOpenEdits(`recording/${recording}`);
+            const moving = open.filter(edit => edit.moves.some(move => move.from === recording));
+            const here = moving.find(edit => edit.links.some(href => href.includes(`/release/${gid}`)));
+            const making = moving.find(edit => edit.moves.some(move => move.from === recording && !move.to));
+            const waiting = here || making;
+            if (waiting) {
+                const line = mbtbEl('div', {}, 'Already pending: ',
+                    mbtbEl('a', { href: `/edit/${waiting.id}`, target: '_blank' }, `edit #${waiting.id}`));
+                (mbtbTrackNote(recording, at, source.id) || tool.item).append(line);
+                continue;
+            }
+            for (const move of moving.flatMap(edit => edit.moves).filter(move => move.from === recording)) {
+                const data = await mbtbWs(`recording/${move.to}`).catch(() => null);
+                if (data?.id && (!data.length || !length || Math.abs(data.length / 1000 - length) <= 7)
+                    && await fitsAudio(data.id, print, say)) { target = data; break; }
+            }
             const heard = results.filter(result => result.score >= 0.8).sort((a, b) => b.score - a.score)
                 .flatMap(result => result.recordings || []).filter(item => item.id !== recording);
-            for (const candidate of heard.slice(0, 5)) {
+            for (const candidate of target ? [] : heard.slice(0, 5)) {
                 const data = await mbtbWs(`recording/${candidate.id}`).catch(() => null);
                 if (data?.id && data.id !== recording && (!data.length || !length || Math.abs(data.length / 1000 - length) <= 7)) {
                     target = data;
@@ -31513,7 +31541,7 @@ const mbtbTicks = (() => {
                     const score = similarity(prints, item.info.data);
                     const whole = coverage(prints, item.info.data);
                     const length = seconds(item.info.length);
-                    const kind = whole >= 0.9 && (length === null || Math.abs(length - duration) <= 7) ? 'good'
+                    const kind = whole >= 0.9 && Math.round(score * 100) > 75 && (length === null || Math.abs(length - duration) <= 7) ? 'good'
                         : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
                     const pct = Math.round(Math.max(0, score) * 100);
                     item.score = pct;
