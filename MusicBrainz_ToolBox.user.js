@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.351
+// @version      1.0.352
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25341,7 +25341,17 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             if (key !== 'toolbox' && !mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
             if (REPLACED.some(selector => element.matches(selector))) element.classList.add('mbtb-hidden');
         }
-        if (sidebar.classList.contains('mbtb-top')) arrange(items);
+        if (sidebar.classList.contains('mbtb-top')) {
+            arrange(items);
+            // The heading right above already names the artist.
+            if (document.querySelector('#content p.subheader a[href*="/artist/"]')) {
+                for (const term of sidebar.querySelectorAll('dl.properties > dt')) {
+                    if (term.textContent.trim() !== 'Artist:') continue;
+                    term.classList.add('mbtb-hidden');
+                    term.nextElementSibling?.classList.add('mbtb-hidden');
+                }
+            }
+        }
         const visible = items.some(element => !element.classList.contains('mbtb-hidden')
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
         sidebar.classList.toggle('mbtb-hidden', !visible);
