@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.374
+// @version      1.0.375
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26983,19 +26983,19 @@ function mbtbTrackNote(recording, medium) {
     }
     return box;
 }
-// How alike an AcoustID is to the audio: green the same, yellow unsure, orange
-// other audio. Lighter shades on a dark page.
+// How alike an AcoustID is to the audio: green the same, yellow close, orange
+// (under 75 %, ticked for unlinking) other audio. Lighter shades on a dark page.
 function mbtbMatchColor(pct) {
     const [r = 255, g = 255, b = 255] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) || [];
     const dark = r * .299 + g * .587 + b * .114 < 128;
-    return (dark ? ['#7fd17f', '#f0cc50', '#ff9f5a'] : ['#2b7a2f', '#7d5f00', '#b34700'])[pct >= 80 ? 0 : pct >= 50 ? 1 : 2];
+    return (dark ? ['#7fd17f', '#f0cc50', '#ff9f5a'] : ['#2b7a2f', '#7d5f00', '#b34700'])[pct >= 80 ? 0 : pct >= 75 ? 1 : 2];
 }
 
 // The value that needs a look: a yellow line and its own text in yellow.
 function mbtbFlagValue(cell) {
     cell.style.boxShadow = 'inset 4px 0 0 #d4ac0d';
     const text = cell.querySelector('a[href*="/recording/"], a[href*="/track/"]') ? cell.querySelector('bdi') : cell;
-    (text || cell).style.color = mbtbMatchColor(60);
+    (text || cell).style.color = mbtbMatchColor(75);
 }
 
 // One short line saying what will happen; opening it shows the exact texts, each
@@ -30426,13 +30426,13 @@ const mbtbTicks = (() => {
             for (const other of item.wrong) {
                 // Ticked only when it is clearly other audio; a close one may be the
                 // same song from another copy.
-                const tick = mbtbEl('input', { type: 'checkbox', checked: item.sure && other.pct < 50, style: 'margin:0 4px 0 0;vertical-align:middle' });
+                const tick = mbtbEl('input', { type: 'checkbox', checked: item.sure && other.pct < 75, style: 'margin:0 4px 0 0;vertical-align:middle' });
                 tick.setAttribute('aria-label', `Unlink ${other.track}`);
                 const line = mbtbEl('label', { style: 'display:block;white-space:nowrap' }, tick,
                     mbtbEl('a', { href: `https://acoustid.org/track/${other.track}`, target: '_blank', title: other.track }, other.track.slice(0, 8)),
                     ' ', mbtbEl('span', { style: `color:${mbtbMatchColor(other.pct)}` }, `${other.pct} % match`),
                     // A length that is off is the reason, even when the audio agrees.
-                    ...(other.long ? [' · ', mbtbEl('span', { style: `color:${mbtbMatchColor(60)}` }, other.long)] : []));
+                    ...(other.long ? [' · ', mbtbEl('span', { style: `color:${mbtbMatchColor(75)}` }, other.long)] : []));
                 box.append(line);
                 ticks.push({ tick, line, item, ...other });
             }
@@ -30544,7 +30544,7 @@ const mbtbTicks = (() => {
             if (!item.known) item.lines[0] = '';
         }
         report(checked, tool, at);
-        const others = checked.flatMap(item => item.wrong.map(other => item.sure && other.pct < 50));
+        const others = checked.flatMap(item => item.wrong.map(other => item.sure && other.pct < 75));
         const different = others.filter(Boolean).length, partly = others.length - different;
         const idle = !missing.length && !different && !conflicts.length && !checked.some(item => item.lines.length);
         const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length} of ${matched} already on AcoustID.`,
@@ -31057,7 +31057,7 @@ const mbtbTicks = (() => {
         match.classList.toggle('mbtb-acid-flag', audio);
         if (!other) return;
         other.classList.toggle('mbtb-acid-flag', length);
-        other.style.color = length ? mbtbMatchColor(60) : '';
+        other.style.color = length ? mbtbMatchColor(75) : '';
     }
 
     function start() {
@@ -31270,7 +31270,7 @@ const mbtbTicks = (() => {
                     item.row.classList.remove('mbtb-acid-good', 'mbtb-acid-doubt', 'mbtb-acid-bad');
                     item.row.classList.add(`mbtb-acid-${kind}`);
                     if (kind === 'good') confirmed.push(item);
-                    item.tick = mbtbEl('input', { type: 'checkbox', checked: kind !== 'good' && pct < 50, title: 'Unlink this AcoustID',
+                    item.tick = mbtbEl('input', { type: 'checkbox', checked: kind !== 'good' && pct < 75, title: 'Unlink this AcoustID',
                         style: 'margin:0 0 0 8px;vertical-align:middle', onchange: () => { delete apply.dataset.armed; apply.textContent = label(); show(); } });
                     item.tick.setAttribute('aria-label', `Unlink ${item.track}`);
                     cell.append(item.tick);
