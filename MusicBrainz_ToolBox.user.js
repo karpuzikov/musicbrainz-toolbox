@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.378
+// @version      1.0.379
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -38,6 +38,7 @@
 // @connect      archive.org
 // @connect      api.acoustid.org
 // @connect      acoustid.org
+// @connect      127.0.0.1
 // @connect      musicbrainz.org
 // @connect      harmony.pulsewidth.org.uk
 // @connect      music.apple.com
@@ -26380,6 +26381,8 @@ function engine() {
 
     onmessage = ({ data }) => {
         try {
+            // Fingerprinted elsewhere (Picard): only the packed form is missing.
+            if (data.prints) { postMessage({ duration: Math.round(data.duration), fingerprint: encode(data.prints), prints: data.prints }); return; }
             const audio = data.channels ? data : alac(data.buffer, SECONDS + 1, data.from || 0, data.to ?? Infinity);
             if (!audio) { postMessage({ other: true }); return; }
             const prints = raw(downsample(audio.channels, audio.rate, SECONDS));
@@ -26578,6 +26581,7 @@ function engine() {
             worker.postMessage(message, transfer || (message.channels || []).map(channel => channel.buffer));
         });
         try {
+            if (file.prints) return await ask({ prints: file.prints, duration: file.duration });
             const name = file.name || '';
             if (/\.bin$/i.test(name)) { // raw CD audio
                 return await ask(await pcm(file, { at: 0, size: file.size, rate: 44100, channels: 2, align: 4, bits: 16 },
@@ -30547,19 +30551,7 @@ const mbtbTicks = (() => {
         show();
         ticks.forEach(entry => entry.tick.addEventListener('change', () => { show(); tool.apply.show(); }));
     }
-    async function run(at, tool, field) {
-        const say = (text, kind) => tool.setStatus(text, kind);
-        let key = GM_getValue('acoustid-api-key', '');
-        if (!key) { say('Paste the application key from the page that opened, then Enter.'); key = await ask(field, 'acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.', 'https://acoustid.org/new-application'); }
-        let user = GM_getValue('acoustid-user-key', '');
-        if (!user) { say('Paste your user key from the page that opened, then Enter.'); user = await ask(field, 'acoustid-user-key', 'AcoustID user key', 'Asked once: your own API key from acoustid.org/api-key. Enter saves it.', 'https://acoustid.org/api-key'); }
-        // Pressing Enter in the key field counts as the click that lets the browser open its folder picker.
-        say('Choose the folder…');
-        const files = await pick();
-        if (!files) { say(''); return; }
-        say('Opening…');
-        const release = await mbtbWs(`release/${gid}?inc=recordings+media+artist-credits`);
-        const media = release.media || [];
+    async function fromFolder(media, at, files, say) {
         const lengths = [media[at]?.pregap, ...(media[at]?.tracks || []), ...(media[at]?.['data-tracks'] || [])]
             .filter(Boolean).map(track => (track.length || 0) / 1000);
         const items = await mbtbDiscImage.expand(files, lengths);
@@ -30576,7 +30568,34 @@ const mbtbTicks = (() => {
                 throw new Error(`Nothing sent. Unreadable file: ${item.name}`);
             }
         }
-        const paired = pair(media, at, [...groups.values()]);
+        return pair(media, at, [...groups.values()]);
+    }
+    // Picard already knows which file is which track; the others stay unchecked.
+    async function fromPicard(medium, sent, say) {
+        const tracks = [medium?.pregap, ...(medium?.tracks || []), ...(medium?.['data-tracks'] || [])].filter(Boolean);
+        const paired = [];
+        for (const [i, track] of tracks.entries()) {
+            say(`Reading files ${i + 1}/${tracks.length}`);
+            const print = sent[track.id] && await mbtbFingerprint.of(sent[track.id]);
+            paired.push({ print, recording: print ? track.recording?.id : undefined, source: track });
+        }
+        return paired;
+    }
+    // `sent` are Picard's fingerprints by track ID, in place of a folder.
+    async function run(at, tool, field, sent) {
+        const say = (text, kind) => tool.setStatus(text, kind);
+        let key = GM_getValue('acoustid-api-key', '');
+        if (!key) { say('Paste the application key from the page that opened, then Enter.'); key = await ask(field, 'acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.', 'https://acoustid.org/new-application'); }
+        let user = GM_getValue('acoustid-user-key', '');
+        if (!user) { say('Paste your user key from the page that opened, then Enter.'); user = await ask(field, 'acoustid-user-key', 'AcoustID user key', 'Asked once: your own API key from acoustid.org/api-key. Enter saves it.', 'https://acoustid.org/api-key'); }
+        // Pressing Enter in the key field counts as the click that lets the browser open its folder picker.
+        if (!sent) say('Choose the folder…');
+        const files = sent ? [] : await pick();
+        if (!files) { say(''); return; }
+        say('Opening…');
+        const release = await mbtbWs(`release/${gid}?inc=recordings+media+artist-credits`);
+        const media = release.media || [];
+        const paired = sent ? await fromPicard(media[at], sent, say) : await fromFolder(media, at, files, say);
         const missing = [], conflicts = [], checked = [];
         let matched = 0;
         for (const [n, { print, recording, source }] of paired.entries()) {
@@ -30803,6 +30822,27 @@ const mbtbTicks = (() => {
         });
     }
     let apply;
+    const tools = [];
+    // Opened from Picard: its one-time address gives the fingerprints, and every
+    // medium with files is checked without being asked. Nothing is sent yet.
+    async function fromAddress() {
+        const [, port, token] = location.hash.match(/^#mbtb-picard=(\d+)-([\w-]+)$/) || [];
+        if (!token) return;
+        const first = tools.find(Boolean);
+        first.tool.setStatus('Waiting for Picard…');
+        const data = await new Promise(resolve => {
+            const attempt = () => GM_xmlhttpRequest({ method: 'GET', url: `http://127.0.0.1:${port}/${token}`, timeout: 10000,
+                onload: response => (response.status === 200 ? resolve(JSON.parse(response.responseText))
+                    : first.tool.setStatus('Send the release from Picard again.', 'bad')),
+                onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+            attempt();
+        });
+        first.tool.setStatus('');
+        for (const { medium, start } of tools) {
+            const ids = [medium.pregap, ...(medium.tracks || []), ...(medium['data-tracks'] || [])];
+            if (ids.some(track => track && data.tracks[track.id])) await start(data.tracks);
+        }
+    }
     mbtbWs(`release/${gid}?inc=recordings+media`).then(({ media = [] }) => media.forEach((medium, at) => {
         const many = media.length > 1;
         apply ||= applyLink(many);
@@ -30812,15 +30852,16 @@ const mbtbTicks = (() => {
         tool.item.append(field);
         tool.apply = apply(at);
         let running = false;
-        tool.link.addEventListener('click', async event => {
-            event.preventDefault();
+        const start = async sent => {
             if (running) return;
             running = true;
             tool.apply.reset();
-            try { await run(at, tool, field); } catch (error) { tool.setStatus(error.message, 'bad'); }
+            try { await run(at, tool, field, sent); } catch (error) { tool.setStatus(error.message, 'bad'); }
             running = false;
-        });
-    })).catch(error => console.warn('[MusicBrainz ToolBox] Submit AcoustIDs', error));
+        };
+        tool.link.addEventListener('click', event => { event.preventDefault(); start(); });
+        tools[at] = { tool, start, medium };
+    })).then(fromAddress).catch(error => console.warn('[MusicBrainz ToolBox] Submit AcoustIDs', error));
 })();
 
 // ---------------------------------------------------------------------------
