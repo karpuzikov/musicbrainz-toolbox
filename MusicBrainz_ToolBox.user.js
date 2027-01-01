@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.347
+// @version      1.0.348
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -6859,6 +6859,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return {ok: true, difference};
         }
     
+        // One of several that fit equally: not a clean version, then the one
+        // released first, then always the same one.
+        function preferRecording(a, b) {
+            const clean = r => /\bclean\b/i.test(r.disambiguation || r.comment || '') ? 1 : 0;
+            const first = r => r['first-release-date'] || '9999';
+            return clean(a) - clean(b) || first(a).localeCompare(first(b)) || String(a.id).localeCompare(String(b.id));
+        }
+
         function chooseRecording(track, candidates) {
             const eligible = new Map();
             for (const candidate of candidates) {
@@ -6869,11 +6877,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     eligible.set(id, {candidate, difference: result.difference});
                 }
             }
-            const ranked = [...eligible.values()].sort((a, b) => a.difference - b.difference);
+            const ranked = [...eligible.values()].sort((a, b) => a.difference - b.difference || preferRecording(a.candidate, b.candidate));
             if (!ranked.length) return {reason: 'No safe recording found'};
-            if (ranked.length > 1 && ranked[0].difference === ranked[1].difference) {
-                return {reason: 'Two recordings are equally close; review manually'};
-            }
             return {id: ranked[0].candidate.id, candidate: ranked[0].candidate};
         }
     
@@ -7272,10 +7277,19 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                 return {id: cached.id, candidate: cached, cached: true};
             }
     
-            return {
-                reason: 'ISRC is linked to ' + all.length + ' recordings; choose one manually once and it will be remembered',
-                ambiguousCandidates: all,
+            // Closest to the track: same title, same artists, nearest length.
+            const rank = candidate => {
+                const title = normalizeTitle(candidate.title ?? candidate.name) === normalizeTitle(track.title || '');
+                const ids = candidateCredit(candidate).ids.join().toLowerCase();
+                const difference = track.length > 0 && candidate.length > 0 ? Math.abs(track.length - candidate.length) : Infinity;
+                return [title ? 0 : 1, ids === (track.artistIds || []).join().toLowerCase() ? 0 : 1, difference];
             };
+            const fitting = all.map(candidate => ({candidate, key: rank(candidate)}))
+                .filter(({key}) => key[2] === Infinity || key[2] <= MAX_DIFFERENCE_MS)
+                .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || (a.key[2] === b.key[2] ? 0 : a.key[2] - b.key[2])
+                    || preferRecording(a.candidate, b.candidate));
+            if (!fitting.length) return {reason: 'Every recording of this ISRC differs by more than 7 seconds'};
+            return {id: fitting[0].candidate.id, candidate: fitting[0].candidate};
         }
     
     
