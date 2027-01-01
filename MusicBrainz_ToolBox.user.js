@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.377
+// @version      1.0.378
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -30369,13 +30369,51 @@ const mbtbTicks = (() => {
             await new Promise(resolve => setTimeout(resolve, 1000));
         }
     }
-    // A ticked line under each conflicting track, and one button that opens the
-    // release editor with all of them relinked, for review.
-    async function relink(conflicts, medium, tool, at, say, summary) {
+    // One per new recording, for the page: tracks with the same audio share it,
+    // on every medium.
+    const newOnes = [];
+    const sameFile = (a, b) => Math.abs(a.duration - b.duration) <= 7 && mbtbPrints.coverage(a.prints, b.prints) >= 0.9;
+    // A standalone recording through the site's own form: it exists at once,
+    // without waiting for a release edit to pass. Returns its MBID.
+    async function createRecording(source, print) {
+        const body = new URLSearchParams();
+        const field = (name, value) => body.set(`edit-recording.${name}`, value);
+        field('name', source.title);
+        for (const [i, part] of source['artist-credit'].entries()) {
+            const artist = await (await mbtbAnswer(`/ws/js/entity/${part.artist.id}`)).json();
+            field(`artist_credit.names.${i}.name`, part.name);
+            field(`artist_credit.names.${i}.join_phrase`, part.joinphrase || '');
+            field(`artist_credit.names.${i}.artist.name`, artist.name);
+            field(`artist_credit.names.${i}.artist.id`, artist.id);
+        }
+        const seconds = Math.round(print.duration);
+        field('length', `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
+        field('edit_note', mbtbNote('', 'Created from the audio of this track, which does not match the recording ' +
+            `the track was linked to: ${location.origin}/release/${gid}`, MBTB_SCRIPT_URL));
+        const response = await mbtbAnswer('/recording/create', { method: 'POST', body });
+        const path = new URL(response.url, location.origin).pathname;
+        if (path === '/login') throw new Error('Sign in at MusicBrainz');
+        const made = response.ok && path.match(/^\/recording\/([0-9a-f-]{36})$/)?.[1];
+        if (!made) throw new Error(`MusicBrainz did not create “${source.title}”`);
+        return made;
+    }
+    // Whether a recording found by its title can be this file: not when it has
+    // AcoustIDs and none of them is this audio.
+    async function fitsAudio(recording, print, say) {
+        const ids = (await mbtbPrints.tracksOf([recording], say)).get(recording) || [];
+        for (const id of ids) {
+            const match = mbtbSameAudio(print, await mbtbPrints.trackInfo(id));
+            if (!match || match.same) return true;
+        }
+        return !ids.length;
+    }
+    // A ticked line under each conflicting track. The shared button creates the
+    // missing recordings and opens the release editor with the tracks relinked.
+    async function relink(conflicts, medium, tool, at, say, summary, key, user) {
         const entries = [];
         for (const [i, conflict] of conflicts.entries()) {
             say(`Looking for recordings ${i + 1}/${conflicts.length}`);
-            const { source, recording, results } = conflict;
+            const { source, print, recording, results } = conflict;
             if (!source?.id) continue;
             const length = (source.length || 0) / 1000;
             let target = null;
@@ -30388,13 +30426,23 @@ const mbtbTicks = (() => {
                     break;
                 }
             }
-            target ||= await mbtbFixTools?.suggest(source) || null;
+            if (!target) {
+                const named = await mbtbFixTools?.suggest(source);
+                if (named && await fitsAudio(named.id, print, say)) target = named;
+            }
+            let group = null;
+            if (!target) {
+                group = newOnes.find(other => sameFile(other.print, print));
+                if (!group) newOnes.push(group = { print, source, gid: '', sent: false });
+            }
             const title = source.title;
             const tick = mbtbEl('input', { type: 'checkbox', checked: true, style: 'margin:0 4px 0 0;vertical-align:middle' });
             tick.setAttribute('aria-label', `Relink ${title}`);
-            const to = target ? mbtbEl('a', { href: `/recording/${target.id}`, target: '_blank' },
-                `${target.title}${target.disambiguation ? ` (${target.disambiguation})` : ''}`) : 'a new recording';
-            entries.push({ tick, fix: { medium: medium.position, track: source.id, from: recording, to: target?.id || null,
+            const link = (id, text) => mbtbEl('a', { href: `/recording/${id}`, target: '_blank' }, text);
+            const to = mbtbEl('span', {}, target
+                ? link(target.id, `${target.title}${target.disambiguation ? ` (${target.disambiguation})` : ''}`)
+                : group.gid ? link(group.gid, 'the new recording') : 'a new recording');
+            entries.push({ tick, group, to, link, fix: { medium: medium.position, track: source.id, from: recording, to: target?.id || null,
                 label: `${medium.position}.${source.position} “${title}”`, why: 'audio' } });
             const note_ = mbtbTrackNote(recording, at, source.id);
             (note_ || tool.item).append(mbtbEl('div', {},
@@ -30406,10 +30454,39 @@ const mbtbTicks = (() => {
         say(summary, 'bad');
         if (!entries.length) return;
         const chosen = () => entries.filter(entry => entry.tick.checked && !entry.tick.disabled);
-        tool.apply.add('relink', () => ({ relink: chosen().length }), () => {
+        const missing = entry => entry.group && !entry.group.sent;
+        tool.apply.add('relink', on => ({
+            create: on('create') ? chosen().filter(missing).map(entry => entry.group) : [],
+            relink: chosen().filter(entry => on('create') || !missing(entry)).length,
+        }), async on => {
             const wanted = chosen();
-            for (const entry of wanted) entry.tick.disabled = true;
-            return wanted.map(entry => entry.fix);
+            let created = 0, problem = '';
+            if (on('create')) {
+                for (const group of new Set(wanted.filter(missing).map(entry => entry.group))) {
+                    try {
+                        tool.apply.say(`Creating “${group.source.title}”…`);
+                        group.gid ||= await createRecording(group.source, group.print);
+                        tool.apply.say(`Adding the AcoustID of “${group.source.title}”…`);
+                        const item = { duration: group.print.duration, fingerprint: group.print.fingerprint, recording: group.gid };
+                        const answer = await send({ client: key, user, format: 'json', 'duration.0': item.duration,
+                            'fingerprint.0': item.fingerprint, 'mbid.0': item.recording });
+                        await mbtbSubmittedTracks(key, answer, [item]);
+                        group.sent = true;
+                        created++;
+                    } catch (error) {
+                        problem = error.message;
+                        break;
+                    }
+                }
+            }
+            for (const entry of entries) {
+                if (entry.group?.gid) entry.to.replaceChildren(entry.link(entry.group.gid, 'the new recording'));
+            }
+            // A track waiting for its recording is never relinked to a blank one.
+            const ready = on('relink') ? wanted.filter(entry => !missing(entry)) : [];
+            for (const entry of ready) entry.tick.disabled = true;
+            return { done: created ? `${created} recording${created === 1 ? '' : 's'} created` : '', problem,
+                fixes: ready.map(entry => entry.group ? { ...entry.fix, to: entry.group.gid } : entry.fix) };
         });
         entries.forEach(entry => entry.tick.addEventListener('change', tool.apply.show));
     }
@@ -30557,7 +30634,7 @@ const mbtbTicks = (() => {
             conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : '',
             idle ? 'Nothing to change.' : ''].filter(Boolean).join(' ');
         say(summary, conflicts.length ? 'bad' : 'ok');
-        if (conflicts.length) await relink(conflicts, media[at], tool, at, say, summary);
+        if (conflicts.length) await relink(conflicts, media[at], tool, at, say, summary, key, user);
         // Nothing is submitted or written until the texts have been seen.
         let toWrite = 0;
         for (const item of checked) {
@@ -30568,12 +30645,14 @@ const mbtbTicks = (() => {
             mbtbNotePlan(note_, { confirm: item.lines });
         }
         if (!missing.length && !toWrite) return;
-        let sent_ = false;
-        let submitted = 0;
-        tool.apply.add('send', () => sent_ ? {} : { submit: missing.length, write: toWrite }, async () => {
+        // Lines that can be written now: '' waits for its fingerprint to be sent.
+        const writable = (item, sending) => item.lines.some(track => track || item.track || sending);
+        tool.apply.add('send', on => ({ submit: missing.length,
+            write: checked.filter(item => writable(item, on('submit') && missing.length)).length }), async on => {
             const say = tool.apply.say;
+            let submitted = 0;
             try {
-                if (missing.length) {
+                if (on('submit') && missing.length) {
                     say(`Submitting ${missing.length}…`);
                     const fields = { client: key, user, format: 'json' };
                     missing.forEach((item, i) => {
@@ -30589,16 +30668,19 @@ const mbtbTicks = (() => {
                     missing.splice(0); // a retry only annotates
                 }
                 let noted = 0, problem = '';
-                for (const [n, item] of checked.entries()) {
-                    if (!item.lines.length) continue;
+                for (const [n, item] of (on('write') ? checked : []).entries()) {
+                    const tracks = item.lines.map(track => track || item.track).filter(Boolean);
+                    if (!tracks.length) continue;
                     say(`Annotating ${n + 1}/${checked.length}`);
-                    const failed = await mbtbNoteAcoustids(item.recording, item.lines.map(track => track || item.track).filter(Boolean));
-                    if (failed) problem = failed; else noted++;
+                    const failed = await mbtbNoteAcoustids(item.recording, tracks);
+                    if (failed) { problem = failed; continue; }
+                    noted++;
+                    item.lines = item.lines.filter(track => !(track || item.track));
+                    const note_ = mbtbTrackNote(item.recording, at, item.source?.id);
+                    if (note_?.plan) mbtbNotePlan(note_, { confirm: item.lines });
                 }
-                sent_ = !problem;
-                if (sent_) document.querySelectorAll(`.mbtb-track-note[data-medium="${at}"]`).forEach(node => node.plan && mbtbNotePlan(node, { confirm: [] }));
-                return { done: [submitted ? `${submitted} submitted` : '', noted ? `${noted} annotation${noted === 1 ? '' : 's'} added` : '']
-                    .filter(Boolean).join(', '), problem };
+                return { done: [submitted ? `${submitted} AcoustID${submitted === 1 ? '' : 's'} added` : '',
+                    noted ? `${noted} annotation${noted === 1 ? '' : 's'} written` : ''].filter(Boolean).join(', '), problem };
             } catch (error) {
                 if (error.badUser) GM_setValue('acoustid-user-key', '');
                 if (error.badKey) GM_setValue('acoustid-api-key', '');
@@ -30611,16 +30693,16 @@ const mbtbTicks = (() => {
     function applyLink(many) {
         // The site's own submit button, as on its edit forms.
         const button = mbtbEl('button', { type: 'button', className: 'submit positive', style: 'margin:0',
-            title: 'Submit and annotate, unlink the ticked AcoustIDs and relink the ticked tracks, as shown under each track' },
+            title: 'Make the ticked kinds of changes, as shown under each track' },
             'Apply changes');
         // Beside the button, on its line: what it did, then what it will do. In
         // body text, not the heading's orange.
         const ink = `color:${getComputedStyle(document.body).color}`;
         const status = mbtbEl('span', { role: 'status', style: ink });
-        const plan = mbtbEl('span', { style: ink });
+        const plan = mbtbEl('span', { style: `${ink};display:inline-flex;flex-wrap:wrap;gap:2px 12px` });
         const box = mbtbEl('span', { className: 'buttons mbtb-apply',
             style: 'display:inline-flex;align-items:center;gap:10px;margin:0 0 0 1em;font-size:12px;font-weight:normal;vertical-align:middle' },
-            button, status, plan);
+            button, plan, status);
         // The site redraws the heading, so it is put back.
         const attach = () => {
             const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2:not(#sidebar h2)');
@@ -30630,36 +30712,74 @@ const mbtbTicks = (() => {
         new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
         const parts = new Map();
         let running = false;
-        const total = part => Object.values(part.totals()).reduce((sum, count) => sum + count, 0);
-        const pending = name => [...parts.values()].filter(part => part.name === name && total(part))
-            .sort((a, b) => a.at - b.at);
-        const show = () => {
+        // A tick per kind of change: unticked ones are left alone.
+        const off = new Set();
+        const on = key => !off.has(key);
+        const words = { submit: ['Add', 'AcoustID'], write: ['Write', 'annotation'], unlink: ['Remove', 'AcoustID'],
+            create: ['Create', 'recording'], relink: ['Relink', 'track'] };
+        const kinds = Object.entries(words).map(([key, [verb, noun]]) => {
+            const tick = mbtbEl('input', { type: 'checkbox', checked: true, style: 'margin:0 4px 0 0;vertical-align:middle' });
+            const text = mbtbEl('span', {});
+            const label = mbtbEl('label', { style: 'white-space:nowrap;display:none' }, tick, text);
+            tick.addEventListener('change', () => {
+                off[tick.checked ? 'delete' : 'add'](key);
+                show();
+            });
+            plan.append(label);
+            return { key, verb, noun, label, text };
+        });
+        // What each kind would change; shared new recordings count once.
+        const sums = () => {
             const sum = {};
             for (const part of parts.values()) {
-                for (const [key, count] of Object.entries(part.totals())) sum[key] = (sum[key] || 0) + count;
+                for (const [key, count] of Object.entries(part.totals(on))) {
+                    if (Array.isArray(count)) {
+                        sum[key] ||= new Set();
+                        count.forEach(item => sum[key].add(item));
+                    } else sum[key] = (sum[key] || 0) + count;
+                }
             }
-            const words = { submit: ['submit', 'fingerprint'], write: ['write', 'annotation'],
-                unlink: ['unlink', 'AcoustID'], relink: ['relink', 'track'] };
-            const text = Object.entries(words).filter(([key]) => sum[key])
-                .map(([key, [verb, noun]]) => `${verb} ${sum[key]} ${noun}${sum[key] === 1 ? '' : 's'}`).join(' · ');
-            plan.textContent = running || !text ? '' : `Will ${text}`;
-            if (text) button.hidden = false;
-            box.style.display = !running && !text && !status.textContent ? 'none' : 'inline-flex';
+            if (sum.create) sum.create = sum.create.size;
+            // An unticked "Create" still says how many there are.
+            if (off.has('create')) {
+                const all = new Set();
+                for (const part of parts.values()) part.totals(() => true).create?.forEach(item => all.add(item));
+                sum.create = all.size;
+            }
+            return sum;
+        };
+        const pending = name => [...parts.values()].filter(part => part.name === name)
+            .sort((a, b) => a.at - b.at);
+        const show = () => {
+            const sum = sums();
+            for (const { key, verb, noun, label, text } of kinds) {
+                label.style.display = !running && sum[key] ? '' : 'none';
+                text.textContent = `${verb} ${sum[key]} ${noun}${sum[key] === 1 ? '' : 's'}`;
+            }
+            button.hidden = !Object.entries(sum).some(([key, count]) => count && on(key));
+            const any = kinds.some(kind => sum[kind.key]);
+            box.style.display = !running && !any && !status.textContent ? 'none' : 'inline-flex';
         };
         button.addEventListener('click', async event => {
             event.preventDefault();
             if (running) return;
             running = true;
-            plan.textContent = '';
-            const done = [], problems = [];
-            for (const name of ['send', 'unlink']) {
+            show();
+            button.hidden = true;
+            const done = [], problems = [], fixes = [];
+            for (const name of ['send', 'unlink', 'relink']) {
                 for (const part of pending(name)) {
-                    const result = await part.run().catch(error => ({ problem: error.message }));
+                    const count = part.totals(on);
+                    const wanted = name === 'send' ? (on('submit') && count.submit) || (on('write') && count.write)
+                        : name === 'unlink' ? on('unlink') && count.unlink
+                            : count.create.length || (on('relink') && count.relink);
+                    if (!wanted) continue;
+                    const result = await part.run(on).catch(error => ({ problem: error.message }));
                     if (result.done) done.push(many ? `medium ${part.at + 1}: ${result.done}` : result.done);
                     if (result.problem) problems.push(result.problem);
+                    fixes.push(...result.fixes || []);
                 }
             }
-            const fixes = pending('relink').flatMap(part => part.run());
             if (fixes.length) {
                 mbtbFixTools.openFixes(new Map([[gid, fixes]]));
                 done.push(`release editor opened to relink ${fixes.length}: check it and press Enter edit`);
@@ -30668,8 +30788,6 @@ const mbtbTicks = (() => {
             const text = done.join('; ');
             status.textContent = text ? `${text[0].toUpperCase()}${text.slice(1)}.` : '';
             for (const problem of problems) status.append(' ', problem);
-            // A finished list stays readable; the button only stays for what is left.
-            button.hidden = ![...parts.values()].some(total);
             show();
         });
         show();
@@ -30679,7 +30797,6 @@ const mbtbTicks = (() => {
             reset: () => {
                 for (const [key, part] of parts) if (part.at === at) parts.delete(key);
                 if (!running) status.textContent = '';
-                button.hidden = false;
                 show();
             },
             add: (name, totals, run) => { parts.set(`${at}:${name}`, { at, name, totals, run }); show(); },
