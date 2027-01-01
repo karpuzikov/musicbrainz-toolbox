@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.357
+// @version      1.0.358
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26414,7 +26414,7 @@ function engine() {
             if (!audio) { postMessage({ other: true }); return; }
             const prints = raw(downsample(audio.channels, audio.rate, SECONDS));
             if (!prints.length) throw new Error('too short to fingerprint');
-            postMessage({ duration: Math.round(audio.length), fingerprint: encode(prints) });
+            postMessage({ duration: Math.round(audio.length), fingerprint: encode(prints), prints });
         } catch (error) {
             postMessage({ error: error.message });
         }
@@ -27653,6 +27653,29 @@ const mbtbPrints = (() => {
         }
         return best;
     }
+    // The share of ~10 s stretches that match at the best offset: another edit,
+    // remix or live take of a song matches only in places.
+    function coverage(a, b) {
+        let best = 0, shift = 0;
+        for (let offset = -FRAMES_MAX_OFFSET; offset <= FRAMES_MAX_OFFSET; offset++) {
+            const start = Math.max(0, offset), end = Math.min(a.length, b.length + offset);
+            if (end - start < Math.min(a.length, b.length) * 0.5) continue;
+            let errors = 0;
+            for (let i = start; i < end; i++) errors += popcount(a[i] ^ b[i - offset]);
+            const score = 1 - 2 * errors / (32 * (end - start));
+            if (score > best) { best = score; shift = offset; }
+        }
+        let blocks = 0, same = 0;
+        const end = Math.min(a.length, b.length + shift);
+        for (let from = Math.max(0, shift); from + 40 <= end; from += 80) {
+            const to = Math.min(from + 80, end);
+            let errors = 0;
+            for (let i = from; i < to; i++) errors += popcount(a[i] ^ b[i - shift]);
+            blocks++;
+            if (1 - 2 * errors / (32 * (to - from)) >= 0.5) same++;
+        }
+        return blocks ? same / blocks : 0;
+    }
     // AcoustIDs of each recording.
     async function tracksOf(ids, progress) {
         const cache = mbtbRecCache.all();
@@ -27718,7 +27741,7 @@ const mbtbPrints = (() => {
         }
         return best;
     }
-    return { trackInfo, similarity, tracksOf, between, alike };
+    return { trackInfo, similarity, coverage, tracksOf, between, alike };
 })();
 
 // ---------------------------------------------------------------------------
@@ -30558,7 +30581,7 @@ const mbtbTicks = (() => {
         .acoustid-fingerprints tr.mbtb-acid-relink > td { background: rgba(58,154,58,.12); }`;
     document.head.append(style);
 
-    const { trackInfo, similarity } = mbtbPrints;
+    const { trackInfo, similarity, coverage } = mbtbPrints;
     const median = values => {
         const sorted = [...values].sort((a, b) => a - b);
         const mid = sorted.length >> 1;
@@ -30681,6 +30704,150 @@ const mbtbTicks = (() => {
         }
         status.textContent = (outliers ? `${outliers} of ${linked} linked stick out` : `all ${linked} linked match`)
             + (relink ? ` · ${relink} unlinked match` : '');
+        fileCheck(rows, status);
+    }
+
+    // "Pick file": an own copy of the recording is the baseline. An AcoustID is
+    // right when it matches the file all the way through and is as long; one
+    // that matches only in places or is longer or shorter is another version.
+    // The ticked ones are unlinked, and the right ones are named in the
+    // recording's annotation for the next editor.
+    function fileCheck(rows, status) {
+        const input = mbtbEl('input', { type: 'file', accept: 'audio/*,.flac,.ape,.m4a', hidden: true });
+        const pick = mbtbFormButton('Pick file', 'Compare every AcoustID with your own copy of this recording', () => input.click());
+        let confirmed = [];
+        const ticked = () => rows.filter(item => item.tick?.checked);
+        const label = () => (ticked().length ? `Unlink ${ticked().length}` : 'Confirm');
+        const apply = mbtbFormButton('Confirm', 'Unlink the ticked AcoustIDs and note the confirmed one in the annotation', async () => {
+            if (!apply.dataset.armed) {
+                apply.dataset.armed = '1';
+                apply.textContent = 'Sure?';
+                setTimeout(() => { if (apply.dataset.armed) { delete apply.dataset.armed; apply.textContent = label(); } }, 4000);
+                return;
+            }
+            delete apply.dataset.armed;
+            apply.disabled = pick.disabled = true;
+            const failed = (...what) => {
+                status.replaceChildren(...what);
+                apply.disabled = pick.disabled = false;
+                apply.textContent = label();
+            };
+            const wrong = ticked();
+            for (const [n, item] of wrong.entries()) {
+                status.textContent = `unlinking ${n + 1}/${wrong.length}…`;
+                const problem = await unlinkOne(item);
+                if (problem === 'login') {
+                    return failed(mbtbEl('a', { href: item.row.querySelector('td.actions a').href, target: '_blank' }, 'Sign in at AcoustID'));
+                }
+                if (problem) return failed(problem);
+            }
+            status.textContent = 'saving annotation…';
+            const problem = await annotate(confirmed.filter(item => !item.tick?.checked).map(item => item.track));
+            if (problem) return failed(problem);
+            location.reload();
+        });
+        apply.hidden = true;
+        status.after(' ', pick, ' ', apply, input);
+        const seconds = text => { const m = String(text).match(/(?:(\d+):)?(\d+):(\d\d)/); return m ? (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3] : null; };
+        input.addEventListener('change', async () => {
+            const file = input.files[0];
+            input.value = '';
+            if (!file) return;
+            pick.disabled = true;
+            apply.hidden = true;
+            status.textContent = 'reading file…';
+            try {
+                const { prints, duration } = await mbtbFingerprint.of(file);
+                confirmed = [];
+                for (const item of rows) {
+                    item.tick = null;
+                    if (!item.info.data.length) continue;
+                    const score = similarity(prints, item.info.data);
+                    const whole = coverage(prints, item.info.data);
+                    const length = seconds(item.info.length);
+                    const kind = whole >= 0.9 && (length === null || Math.abs(length - duration) <= 7) ? 'good'
+                        : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
+                    const pct = Math.round(Math.max(0, score) * 100);
+                    item.score = pct;
+                    const cell = item.cells[1];
+                    cell.className = `mbtb-acid-col mbtb-acid-match mbtb-acid-${kind}`;
+                    cell.title = `Similarity to your file; ${Math.round(whole * 100)} % of it matches.`;
+                    cell.replaceChildren(mbtbEl('span', { className: 'mbtb-acid-bar' }, mbtbEl('span', { style: `width:${pct}%` })), `${pct} %`,
+                        kind === 'doubt' ? ' other version' : '');
+                    if (item.unlinked) continue;
+                    item.row.classList.remove('mbtb-acid-good', 'mbtb-acid-doubt', 'mbtb-acid-bad');
+                    item.row.classList.add(`mbtb-acid-${kind}`);
+                    if (kind === 'good') confirmed.push(item);
+                    item.tick = mbtbEl('input', { type: 'checkbox', checked: kind !== 'good', title: 'Unlink this AcoustID',
+                        style: 'margin:0 0 0 8px;vertical-align:middle', onchange: () => { delete apply.dataset.armed; apply.textContent = label(); } });
+                    item.tick.setAttribute('aria-label', `Unlink ${item.track}`);
+                    cell.append(item.tick);
+                }
+                // A file that matches nothing linked is probably another track:
+                // nothing is ticked, confirmed or offered.
+                if (!confirmed.length) for (const item of rows) { item.tick?.remove(); item.tick = null; }
+                // The file is the baseline now, so the guessed groups no longer apply.
+                for (const item of rows) item.cells[0].textContent = '';
+                const wrong = ticked().length;
+                status.textContent = !confirmed.length ? 'your file matches none of them'
+                    : wrong ? `${wrong} do not match your file` : 'all linked match your file';
+                apply.textContent = label();
+                apply.disabled = false;
+                apply.hidden = !confirmed.length;
+            } catch (error) {
+                status.textContent = `file not read: ${error.message}`;
+            }
+            pick.disabled = false;
+        });
+    }
+
+    // Adds the confirmed AcoustIDs under the recording's annotation, through
+    // MusicBrainz's own form. Returns '' when done, else what stands in the way.
+    async function annotate(tracks) {
+        const path = `/recording/${page[1]}/edit_annotation`;
+        const response = await mbtbAnswer(path);
+        const form = new DOMParser().parseFromString(await response.text(), 'text/html')
+            .querySelector('textarea[name="edit-annotation.text"]')?.form;
+        if (!form) return 'annotation not saved: sign in at MusicBrainz';
+        const body = new URLSearchParams([...form.querySelectorAll('input[type="hidden"][name]')].map(field => [field.name, field.value]));
+        const old = form.querySelector('textarea[name="edit-annotation.text"]').value.replace(/\s+$/, '');
+        const lines = tracks.filter(track => !old.includes(`${track} manually confirmed`))
+            .map(track => `AcoustID ${track} manually confirmed as correct for this recording (matches an editor's own copy).`);
+        if (!lines.length) return '';
+        body.set('edit-annotation.text', [old, ...lines].filter(Boolean).join('\n'));
+        body.set('edit-annotation.changelog', 'Record the confirmed AcoustID. Script: https://github.com/karpuzikov/musicbrainz-toolbox');
+        const sent = await mbtbAnswer(path, { method: 'POST', body });
+        return sent.ok && !/\/(edit_annotation|login)$/.test(new URL(sent.url || path, location.origin).pathname)
+            ? '' : `annotation not saved (${sent.status})`;
+    }
+
+    function acoustid(method, url, data) {
+        return new Promise(resolve => {
+            const attempt = () => GM_xmlhttpRequest({ method, url, data, timeout: 30000,
+                headers: data ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
+                onload: response => (response.status >= 500 || response.status === 429 ? setTimeout(attempt, 1000) : resolve(response)),
+                onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+            attempt();
+        });
+    }
+
+    // AcoustID's own confirmation form, filled in and sent with the user's
+    // sign-in there. Returns '' when done, else what stands in the way.
+    async function unlinkOne(item) {
+        const href = item.row.querySelector('td.actions a')?.href;
+        if (!href) return 'no unlink link';
+        const page = await acoustid('GET', href);
+        const path = response => new URL(response.finalUrl || href).pathname;
+        if (path(page) === '/login') return 'login';
+        if (path(page).startsWith('/track/')) return ''; // already unlinked
+        const form = new DOMParser().parseFromString(page.responseText, 'text/html')
+            .querySelector('form[action*="toggle-track-mbid"]');
+        if (!form) return 'login';
+        const body = new URLSearchParams([...form.querySelectorAll('input[name]')].map(field => [field.name, field.value]));
+        body.set('note', `Does not match the audio of this recording (${item.score} % alike). `
+            + 'Script: https://github.com/karpuzikov/musicbrainz-toolbox');
+        const sent = await acoustid('POST', 'https://acoustid.org/edit/toggle-track-mbid', body.toString());
+        return path(sent).startsWith('/track/') ? '' : `AcoustID did not unlink (${sent.status})`;
     }
 
     if (!start()) {
