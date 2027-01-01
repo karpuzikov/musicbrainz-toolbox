@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.363
+// @version      1.0.364
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -7548,44 +7548,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
         const duplicateStyle = document.createElement('style');
         duplicateStyle.textContent = `
-            .${DUPLICATE_CLASS} > td {
-                background: #ff1616 !important;
-                color: #fff !important;
-            }
-            .${DUPLICATE_CLASS} > td a,
-            .${DUPLICATE_CLASS} > td a:visited {
-                color: #fff !important;
-                font-weight: 700 !important;
-                text-decoration: underline !important;
-            }
-            .${DUPLICATE_CLASS} > td:first-child {
-                box-shadow: inset 4px 0 0 #7a0000 !important;
-            }
-
-            /* A stripe, not a fill: it suits light and dark themes. */
-            #recordings tr.${UNLINKED_CLASS} > td:first-child {
-                box-shadow: inset 4px 0 0 #e8730c !important;
-            }
-    
-            /* In the "Tracklist" heading itself: no floating box over the border. */
-            .mb-safe-recording-matcher { margin-left: .5em; font-weight: normal; white-space: nowrap; }
-            /* Columns as wide as their text: no gaps around the lengths. */
-            #track-recording-assignation { width: auto !important; }
-            #track-recording-assignation td.length { width: 1%; white-space: nowrap; padding: 0 1.5em 0 .5em; }
-            #track-recording-assignation td.buttons { white-space: nowrap; }
-            #track-recording-assignation td.mbtb-isrc-cell { vertical-align: middle; }
-            .mb-safe-recording-matcher .mb-safe-status { display: inline-block; max-width: 18em; overflow: hidden;
-                text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; margin-left: .5em; font-size: 11px; }
-            .mb-safe-recording-matcher .mb-safe-token { width: 9em; margin-left: 4px; font-size: 11px; }
-            .mbtb-match { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; font-size: 11px; white-space: nowrap; }
-            .mbtb-found { margin-left: .5em; font-size: 11px; font-weight: normal; white-space: nowrap; }
-            .mbtb-choice { display: block; margin: 2px 0; }
-            #track-recording-assignation input.mbtb-isrc-in { width: 10.5em !important; font: 11px monospace; }
-            #track-recording-assignation .mbtb-isrc-cell { width: 1%; }
-            #track-recording-assignation td.name bdi { white-space: nowrap; }
-            /* The recording cell too: "(add a new recording)" stays on one line. */
-            #track-recording-assignation td.name { white-space: nowrap; }
-        `;
+            .${DUPLICATE_CLASS} > td:first-child { box-shadow: inset 4px 0 0 #d4ac0d !important; }`;
         document.head.appendChild(duplicateStyle);
     
         let duplicateUpdateTimer = null;
@@ -16658,10 +16621,9 @@ ${ourBlock}` : ourBlock;
         const initMbDisam = e && e.mbDisambig ? e.mbDisambig : _pl?.dis || r.mbDisambig || "";
         const nameMismatch = isResolved && initMbName && initMbName.toLowerCase().trim() !== displayName.toLowerCase().trim();
         const needsAttention = r.type === "attention";
-        const rowBg = needsAttention ? "var(--mbu-error-bg)" : nameMismatch ? "var(--mbu-warn-bg)" : "var(--mbu-bg)";
-        const borderColor = needsAttention ? "#cc6666" : "#d4d4d4";
+                const borderColor = needsAttention ? "#cc6666" : "#d4d4d4";
         const tr = document.createElement("tr");
-        tr.style.cssText = `vertical-align:top;background:${rowBg};`;
+        tr.style.cssText = `vertical-align:top;background:var(--mbu-bg);${needsAttention || nameMismatch ? "box-shadow:inset 4px 0 0 #d4ac0d;" : ""}`;
         tr.dataset.entityKey = _entityKey;
         rowState.set(_entityKey, {
           mbUrl: initMbUrl,
@@ -23577,10 +23539,6 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         });
         if (!items.length || !heading) return;
 
-        const style = document.createElement('style');
-        style.textContent = '@keyframes mbtb-flash { 50% { background: #ffd24d; } }' +
-            '.mbtb-flash { animation: mbtb-flash 1s infinite; }';
-        document.head.append(style);
         const fixTool = mbtbUi.tool({ label: 'Fix wrong recordings', order: 11,
             title: 'Find the right recording for the tracks wrongly linked to this one' });
         const button = fixTool.link;
@@ -23591,7 +23549,6 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const ready = () => {
             const releases = new Set([...queue.keys()].map(item => item.release)).size;
             button.textContent = queue.size ? 'Open edits' : 'Nothing queued';
-            button.classList.toggle('mbtb-flash', queue.size > 0);
             button.title = queue.size ? `Submits ${queue.size} change(s) in ${releases} release edit(s)` : '';
             status.textContent = `${queue.size} queued, in ${releases} release(s).`;
         };
@@ -23718,7 +23675,6 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 });
             } else if (state === 'ready' && queue.size) {
                 state = 'submitted';
-                button.classList.remove('mbtb-flash');
                 button.textContent = 'Submitting...';
                 submit();
             }
@@ -29016,12 +28972,12 @@ const mbtbTicks = (() => {
     style.textContent = `
         .mbtb-mmr { margin-left: .5em; font-size: 11px; white-space: nowrap; }
         .mbtb-mmr select, .mbtb-mmr button { font-size: 11px; padding: 0 3px; margin-left: 3px; }
-        .mbtb-mmr .mbtb-far { background: #c00; color: #fff; font-weight: bold; padding: 0 3px; }
-        .mbtb-rg-recordings .mbtb-far { color: #c00; font-weight: bold; }
+        .mbtb-mmr .mbtb-far { color: #c00; }
+        .mbtb-rg-recordings .mbtb-far { color: #c00; }
         .mbtb-rg-recordings td:first-child, .mbtb-rg-recordings td > div { white-space: nowrap; }
-        .mbtb-mmr .mbtb-same { background: rgba(0, 170, 0, .2); }
-        .mbtb-mmr .mbtb-close, .mbtb-rg-recordings .mbtb-close { background: rgba(230, 190, 0, .28); }
-        .mbtb-mmr .mbtb-off, .mbtb-rg-recordings .mbtb-off { background: rgba(230, 60, 90, .22); }
+        .mbtb-mmr .mbtb-same { box-shadow: inset 0 -2px 0 rgba(0, 170, 0, .6); }
+        .mbtb-mmr .mbtb-close, .mbtb-rg-recordings .mbtb-close { box-shadow: inset 0 -2px 0 #d4ac0d; }
+        .mbtb-mmr .mbtb-off, .mbtb-rg-recordings .mbtb-off { box-shadow: inset 0 -2px 0 #e8730c; }
         .mbtb-mmr.mbtb-done { color: #080; }
         table.mbtb-rg-recordings tr.mbtb-alike > td:first-child { border-left: 2px solid #c60; }`;
     document.head.append(style);
@@ -29939,8 +29895,8 @@ const mbtbTicks = (() => {
         differing(recording, values).then(count => {
             for (const { acoustid: cell } of count ? cells.get(recording) || [] : []) {
                 cell.querySelector('.mbtb-acid-differ')?.remove();
-                cell.style.background = 'rgba(217,164,0,.3)';
-                cell.append(mbtbEl('a', { className: 'mbtb-acid-report mbtb-acid-differ', style: 'display:block;font-weight:bold',
+                cell.style.boxShadow = 'inset 4px 0 0 #d4ac0d';
+                cell.append(mbtbEl('a', { className: 'mbtb-acid-report mbtb-acid-differ', style: 'display:block',
                     href: `/recording/${recording}/fingerprints`, title: 'Compare them' }, `${count} differ`));
             }
         }).catch(() => {});
@@ -30865,14 +30821,12 @@ const mbtbTicks = (() => {
         .mbtb-acid-bar > span { display: block; height: 100%; }
         .mbtb-acid-good .mbtb-acid-bar > span { background: #3a9a3a; }
         .mbtb-acid-doubt .mbtb-acid-bar > span { background: #d9a400; }
-        .mbtb-acid-bad .mbtb-acid-bar > span { background: #c33; }
-        tr.mbtb-acid-bad > td { background: rgba(204,51,51,.12); }
-        tr.mbtb-acid-doubt > td { background: rgba(217,164,0,.10); }
-        .mbtb-acid-group { font-weight: bold; }
-        .mbtb-acid-status { font-size: 12px; font-weight: normal; margin-left: .6em; }
+        .mbtb-acid-bad .mbtb-acid-bar > span { background: #e8730c; }
+        tr.mbtb-acid-bad > td:first-child, tr.mbtb-acid-doubt > td:first-child { box-shadow: inset 4px 0 0 #d4ac0d; }
+                .mbtb-acid-status { font-size: 12px; font-weight: normal; margin-left: .6em; }
         .acoustid-fingerprints th.mbtb-acid-col, .acoustid-fingerprints td.mbtb-acid-col { width: 1%; white-space: nowrap; }
         .acoustid-fingerprints tr.mbtb-acid-unlinked > td { background: none; }
-        .acoustid-fingerprints tr.mbtb-acid-relink > td { background: rgba(58,154,58,.12); }`;
+        .acoustid-fingerprints tr.mbtb-acid-relink > td:first-child { box-shadow: inset 4px 0 0 #3a9a3a; }`;
     document.head.append(style);
 
     const { trackInfo, similarity, coverage } = mbtbPrints;
