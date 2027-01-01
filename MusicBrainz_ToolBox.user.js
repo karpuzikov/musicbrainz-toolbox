@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.355
+// @version      1.0.356
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24002,6 +24002,49 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             td.append(link, ` (${proposal.group['primary-type']}, shares ${shared}) [`, add, ']',
                 document.createElement('br'));
         }
+        if (proposals.length > 1 && mbtbLoggedIn()) td.querySelector('br').before(' ', addAll(proposals));
+    }
+
+    // Every proposed relationship in one submission with one edit note.
+    function addAll(proposals) {
+        const label = `Add all ${proposals.length}`;
+        const button = mbtbFormButton(label, 'Enter all these relationships at once', async () => {
+            if (!button.dataset.armed) {
+                button.dataset.armed = '1';
+                button.textContent = 'Sure?';
+                setTimeout(() => { if (button.dataset.armed) { delete button.dataset.armed; button.textContent = label; } }, 4000);
+                return;
+            }
+            delete button.dataset.armed;
+            button.disabled = true;
+            button.textContent = 'Adding...';
+            try {
+                // A relationship already waiting in an open edit is not sent again.
+                const waiting = new Set((await mbtbOpenEdits(`release-group/${groupId}`))
+                    .filter(edit => /relationship/.test(edit.kind))
+                    .flatMap(edit => edit.links.map(href => href.match(/\/release-group\/([0-9a-f-]{36})/)?.[1])));
+                const fresh = proposals.filter(proposal => !waiting.has(proposal.group.id));
+                if (fresh.length) {
+                    const types = await (await mbtbAnswer('/ws/js/type-info/link_type')).json();
+                    const linkTypeID = types.link_type_list.find(type => type.gid === SINGLE_FROM).id;
+                    const edits = fresh.map(proposal => ({
+                        edit_type: 90, linkTypeID,
+                        // The single is entity0.
+                        entities: (proposal.fromSingle ? [groupId, proposal.group.id] : [proposal.group.id, groupId])
+                            .map(gid => ({ entityType: 'release_group', gid })),
+                    }));
+                    await mbtbCreateEdits(edits, mbtbNote('', fresh.map(proposal => proposal.what).join('\n'),
+                        'https://github.com/karpuzikov/musicbrainz-toolbox'));
+                }
+                button.replaceWith(document.createTextNode(fresh.length ? `${fresh.length} added` : 'already pending'));
+            } catch (error) {
+                button.disabled = false;
+                button.textContent = label;
+                button.title = error.message;
+                button.after(` ${error.message}`);
+            }
+        });
+        return button;
     }
 
     (async () => {
@@ -24087,6 +24130,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
                 [NOTE_PARAM]: what,
             });
             proposal.editUrl = `/release-group/${groupId}/edit?${params}`;
+            proposal.what = what;
+            proposal.fromSingle = fromSingle;
         }
         render([...proposals.values()]);
     })().catch(error => {
