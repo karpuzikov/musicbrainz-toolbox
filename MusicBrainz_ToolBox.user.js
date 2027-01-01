@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.372
+// @version      1.0.373
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23133,8 +23133,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         return;
     }
 
-    // Release page: mark wrong links at once. Red: by name. Yellow: by words
-    // in parentheses. Orange: by length.
+    // Release page: mark wrong links at once, on the value that differs: the
+    // title, the length or both.
     if (release) {
         fetch(`/ws/2/release/${release[1]}?inc=recordings+aliases&fmt=json`, { credentials: 'same-origin' })
             .then(response => response.ok ? response.json() : null)
@@ -23150,13 +23150,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         const marked = [];
                         if (data.status !== 'Pseudo-Release' && !titleFits(track.recording.id, track.title, track.recording.title,
                                 (track.recording.aliases || []).map(alias => alias.name))) {
-                            marked.push([row.cells[1], titleColor(track.title, track.recording.title)]);
+                            marked.push(row.cells[1]);
                         }
                         if (gap(track.length, track.recording.length) >= 8000) {
-                            marked.push([row.cells[row.cells.length - 1], '#e8730c']);
+                            marked.push(row.cells[row.cells.length - 1]);
                         }
-                        for (const [cell, color] of marked) {
-                            cell.style.boxShadow = `inset 4px 0 0 ${color}`;
+                        for (const cell of marked) {
+                            mbtbFlagValue(cell);
                             cell.title = `Possibly wrong recording link: “${track.recording.title}” ` +
                                 `(${Math.round((track.recording.length || 0) / 1000)} s)`;
                         }
@@ -23241,10 +23241,6 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     const titleFits = (recording, first, second, aliases = []) => TITLE_OK.has(recording) ||
         [second, ...aliases].some(name => sameTitle(first, name));
     // Yellow when only the words in parentheses differ, red otherwise.
-    const titleColor = (first, second) => {
-        const bare = title => norm(String(title).replace(/[([][^)\]]*[)\]]/g, ''));
-        return bare(first) === bare(second) ? '#d4ac0d' : '#d9534f';
-    };
     // Whole seconds, as the pages show them.
     const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
     // A pseudo-release holds translated or transliterated titles: they are
@@ -23496,12 +23492,12 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         }
         // A stripe, not a fill, so it suits light and dark themes. Red: wrong by
         // name. Yellow: words in parentheses. Orange: by length.
-        const mark = (cell, reason, color) => {
-            cell.style.boxShadow = `inset 4px 0 0 ${color}`;
+        const mark = (cell, reason) => {
+            mbtbFlagValue(cell);
             cell.title = `Possibly wrong recording link: ${reason}`;
         };
         for (const { time } of rows) {
-            if (gap(ms(time.textContent), length) >= 8000) mark(time, 'Length differs from the recording by 8 s or more', '#e8730c');
+            if (gap(ms(time.textContent), length) >= 8000) mark(time, 'Length differs from the recording by 8 s or more');
         }
         const differing = rows.filter(item => !pseudo(item) && !titleFits(single, item.name.textContent, title));
         (async () => {
@@ -23510,7 +23506,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             const aliases = response?.ok ? [...new DOMParser().parseFromString(await response.text(), 'text/html')
                 .querySelectorAll('#content table.tbl tbody tr')].map(row => row.cells[0]?.textContent.trim()).filter(Boolean) : [];
             const unknown = differing.filter(item => !titleFits(single, item.name.textContent, title, aliases));
-            for (const { name } of unknown) mark(name, 'Track title differs from the recording', titleColor(name.textContent, title));
+            for (const { name } of unknown) mark(name, 'Track title differs from the recording');
             recordingQueue();
             if (unknown.length) confirmAliases(unknown);
         })().catch(error => console.warn('[MusicBrainz ToolBox] wrong-link highlight failed', error));
@@ -26992,6 +26988,13 @@ function mbtbMatchColor(pct) {
     const [r = 255, g = 255, b = 255] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) || [];
     const dark = r * .299 + g * .587 + b * .114 < 128;
     return (dark ? ['#7fd17f', '#f0cc50', '#ff9f5a'] : ['#2b7a2f', '#7d5f00', '#b34700'])[pct >= 80 ? 0 : pct >= 50 ? 1 : 2];
+}
+
+// The value that needs a look: a yellow line and its own text in yellow.
+function mbtbFlagValue(cell) {
+    cell.style.boxShadow = 'inset 4px 0 0 #d4ac0d';
+    const text = cell.querySelector('a[href*="/recording/"], a[href*="/track/"]') ? cell.querySelector('bdi') : cell;
+    (text || cell).style.color = mbtbMatchColor(60);
 }
 
 // One short line saying what will happen; opening it shows the exact texts, each
