@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.362
+// @version      1.0.363
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -29893,6 +29893,58 @@ const mbtbTicks = (() => {
         });
         table.querySelectorAll(':scope > tbody > tr:not(.subh):not([id]) > td[colspan]').forEach(td => { td.colSpan += 2; });
     }
+    // A recording whose AcoustIDs are not all the same audio is highlighted, with
+    // how many differ from the one confirmed in its annotation or, without one,
+    // from the most submitted set. One recording is compared at a time.
+    const verdicts = new Map();
+    let comparing = Promise.resolve();
+    function differing(recording, tracks) {
+        if (!verdicts.has(recording)) {
+            const verdict = comparing.then(() => compare(recording, tracks));
+            comparing = verdict.catch(error => console.warn('[MusicBrainz ToolBox] AcoustIDs not compared', error));
+            verdicts.set(recording, verdict);
+        }
+        return verdicts.get(recording);
+    }
+    async function compare(recording, tracks) {
+        const usable = [];
+        for (const track of tracks) {
+            const info = await mbtbPrints.trackInfo(track);
+            const [, minutes, rest] = /(\d+):(\d\d)$/.exec(info.length) || [];
+            if (info.data.length) usable.push({ track, data: info.data, sources: info.sources,
+                length: minutes === undefined ? null : Number(minutes) * 60 + Number(rest) });
+        }
+        const same = (a, b) => (a.length === null || b.length === null || Math.abs(a.length - b.length) <= 15)
+            && mbtbPrints.similarity(a.data, b.data) >= 0.5;
+        const groups = [], placed = new Set();
+        for (const item of usable) {
+            if (placed.has(item)) continue;
+            const group = [item];
+            placed.add(item);
+            for (let n = 0; n < group.length; n++) {
+                for (const other of usable) {
+                    if (!placed.has(other) && same(group[n], other)) { placed.add(other); group.push(other); }
+                }
+            }
+            groups.push(group);
+        }
+        if (groups.length < 2) return 0;
+        const { annotation } = await mbtbWs(`recording/${recording}?inc=annotation`);
+        const confirmed = group => group.some(item => (annotation || '').includes(`${item.track} manually confirmed`));
+        const weight = group => group.reduce((sum, item) => sum + Math.log2(2 + item.sources), 0);
+        const main = groups.find(confirmed) || [...groups].sort((a, b) => weight(b) - weight(a))[0];
+        return usable.length - main.length;
+    }
+    function mark(recording, values) {
+        differing(recording, values).then(count => {
+            for (const { acoustid: cell } of count ? cells.get(recording) || [] : []) {
+                cell.querySelector('.mbtb-acid-differ')?.remove();
+                cell.style.background = 'rgba(217,164,0,.3)';
+                cell.append(mbtbEl('a', { className: 'mbtb-acid-report mbtb-acid-differ', style: 'display:block;font-weight:bold',
+                    href: `/recording/${recording}/fingerprints`, title: 'Compare them' }, `${count} differ`));
+            }
+        }).catch(() => {});
+    }
     function fill(recording, field, values) {
         for (const pair of cells.get(recording) || []) {
             if (field === 'd') {
@@ -29918,6 +29970,7 @@ const mbtbTicks = (() => {
                 }
             }
             cell.append(...added);
+            if (field !== 'i' && values.length > 1) mark(recording, values);
         }
     }
     let releaseIsrcs = null; // one request per page view at most
