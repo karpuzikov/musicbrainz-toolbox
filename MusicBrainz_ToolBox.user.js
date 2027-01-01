@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.359
+// @version      1.0.360
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26906,7 +26906,8 @@ async function mbtbAcoustidLookup(key, print) {
         try {
             const response = await fetch('https://api.acoustid.org/v2/lookup', {
                 method: 'POST',
-                body: new URLSearchParams({ client: key, format: 'json', meta: 'recordingids sources',
+                // AcoustID refuses lookups without the user key since 2027-01-01.
+                body: new URLSearchParams({ client: key, user: GM_getValue('acoustid-user-key', ''), format: 'json', meta: 'recordingids sources',
                     duration: print.duration, fingerprint: print.fingerprint }),
                 signal: AbortSignal.timeout(30000),
             });
@@ -26914,6 +26915,7 @@ async function mbtbAcoustidLookup(key, print) {
         } catch { /* no answer yet: retried */ }
         if (answer?.status === 'ok') return answer.results || [];
         if (answer?.error && answer.error.code !== 14) { // 14: too many requests
+            if (answer.error.code === 6) GM_setValue('acoustid-user-key', ''); // asked for again
             throw Object.assign(new Error(`AcoustID: ${answer.error.message}`), { badKey: answer.error.code === 4 });
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -30040,7 +30042,8 @@ const mbtbTicks = (() => {
         for (const [i, print] of entry.prints.entries()) {
             const recording = tracks[i].recording?.id;
             if (!print || !recording) continue;
-            const results = await mbtbAcoustidLookup(GM_getValue('acoustid-api-key', ''), print);
+            // Without a user key nothing can be looked up yet: the button asks for it.
+            const results = GM_getValue('acoustid-user-key', '') ? await mbtbAcoustidLookup(GM_getValue('acoustid-api-key', ''), print) : [];
             if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
             const other = await mbtbNotConfirmedAudio(recording, print);
             if (other) held.push(`${tracks[i].title} (${other})`);
