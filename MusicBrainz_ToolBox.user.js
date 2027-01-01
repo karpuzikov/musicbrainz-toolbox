@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.360
+// @version      1.0.361
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -9089,19 +9089,21 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             if (field) {
                 const value = field.querySelector('input').value.trim();
                 if (!value) { field.remove(); return; }
-                GM_setValue(ACOUSTID_KEY, value);
+                GM_setValue(field.dataset.store, value);
                 field.remove();
             }
             const key = GM_getValue(ACOUSTID_KEY, '');
-            if (!key) {
-                const input = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: 'AcoustID API key',
-                    title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' });
+            const missing = mbtbMissingAcoustidKey();
+            if (missing) {
+                const input = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: missing.name, title: missing.title });
                 input.addEventListener('keydown', event => {
                     if (event.key === 'Enter') { event.preventDefault(); openAcoustidDialog(panel); }
                     if (event.key === 'Escape') input.parentElement.remove();
                 });
-                panel.querySelector('.mb-safe-acoustid').after(mbtbEl('span', { className: 'mb-safe-acoustid-key' }, input, ' ',
-                    mbtbEl('a', { href: 'https://acoustid.org/new-application', target: '_blank' }, 'get one')));
+                const box = mbtbEl('span', { className: 'mb-safe-acoustid-key' }, input, ' ',
+                    mbtbEl('a', { href: missing.page, target: '_blank' }, 'get one'));
+                box.dataset.store = missing.store;
+                panel.querySelector('.mb-safe-acoustid').after(box);
                 input.focus();
                 return;
             }
@@ -9404,14 +9406,16 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const dialog = editor?.trackParserDialog;
             if (!medium || !dialog) { say('The release editor is unavailable.'); return; }
             const key = GM_getValue(ACOUSTID_KEY, '');
-            if (!key) {
-                const input = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: 'AcoustID API key',
-                    title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' });
+            const missing = mbtbMissingAcoustidKey();
+            if (missing) {
+                const input = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: missing.name, title: missing.title });
+                // The button row floats its links: this one stays after the box.
+                const box = mbtbEl('span', {}, input, ' ', mbtbEl('a', { href: missing.page, target: '_blank', style: 'float:none;display:inline' }, 'get one'));
                 input.addEventListener('keydown', event => {
-                    if (event.key === 'Enter' && input.value.trim()) { event.preventDefault(); GM_setValue(ACOUSTID_KEY, input.value.trim()); input.remove(); say('Key saved. Press From files again.'); }
-                    if (event.key === 'Escape') input.remove();
+                    if (event.key === 'Enter' && input.value.trim()) { event.preventDefault(); GM_setValue(missing.store, input.value.trim()); box.remove(); say('Key saved. Press From files again.'); }
+                    if (event.key === 'Escape') box.remove();
                 });
-                status.after(input);
+                status.after(box);
                 input.focus();
                 return;
             }
@@ -9461,12 +9465,12 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             };
             const statusLine = () => mbtbEl('p', { role: 'status', className: 'mbtb-ff-status' });
             const filesStatus = statusLine();
-            const keyBox = mbtbEl('input', { type: 'text', className: 'mb-safe-token', placeholder: 'AcoustID API key', style: 'display:none',
-                title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' });
+            const keyBox = mbtbEl('input', { type: 'text', className: 'mb-safe-token', style: 'display:none' });
+            const keyLink = mbtbEl('a', { target: '_blank', style: 'display:none' }, 'get one');
             const choose = mbtbEl('button', { type: 'button' }, 'Choose files');
             panel('add-medium-files', 'Files',
                 mbtbEl('p', {}, 'Pick a folder of audio files (or an image with a CUE sheet): AcoustID finds their recordings, which become the tracks, linked.'),
-                mbtbEl('p', {}, choose, ' ', keyBox), filesStatus);
+                mbtbEl('p', {}, choose, ' ', keyBox, ' ', keyLink), filesStatus);
             const codesBox = mbtbEl('textarea', { rows: 8, style: 'width:100%', placeholder: 'One ISRC per line, in track order' });
             const lookup = mbtbEl('button', { type: 'button' }, 'Find recordings');
             const isrcStatus = statusLine();
@@ -9495,7 +9499,16 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             };
             choose.addEventListener('click', async () => {
                 const key = GM_getValue(ACOUSTID_KEY, '');
-                if (!key) { keyBox.style.display = ''; keyBox.focus(); filesStatus.textContent = 'Paste your AcoustID key, then Enter.'; return; }
+                const missing = mbtbMissingAcoustidKey();
+                if (missing) {
+                    Object.assign(keyBox, { value: '', placeholder: missing.name, title: missing.title });
+                    keyBox.dataset.store = missing.store;
+                    keyLink.href = missing.page;
+                    keyBox.style.display = keyLink.style.display = '';
+                    keyBox.focus();
+                    filesStatus.textContent = `Paste your ${missing.name}, then Enter.`;
+                    return;
+                }
                 let files;
                 try { files = await pickAudioFiles(); } catch (error) { filesStatus.textContent = `Folder not opened: ${error.message}`; return; }
                 if (!files) return;
@@ -9510,8 +9523,8 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             keyBox.addEventListener('keydown', event => {
                 if (event.key === 'Enter' && keyBox.value.trim()) {
                     event.preventDefault();
-                    GM_setValue(ACOUSTID_KEY, keyBox.value.trim());
-                    keyBox.style.display = 'none';
+                    GM_setValue(keyBox.dataset.store, keyBox.value.trim());
+                    keyBox.style.display = keyLink.style.display = 'none';
                     filesStatus.textContent = 'Key saved. Press Choose files.';
                 }
             });
@@ -26899,6 +26912,19 @@ const mbtbDiscImage = (() => {
 
 // Fingerprints kept from "Match by AcoustID" until the release is saved.
 const MBTB_PRINTS_KEY = 'acoustid-prints';
+// The AcoustID key a lookup still lacks, and where to get it; null when both are
+// saved.
+function mbtbMissingAcoustidKey() {
+    if (!GM_getValue('acoustid-api-key', '')) {
+        return { store: 'acoustid-api-key', name: 'AcoustID API key', page: 'https://acoustid.org/new-application',
+            title: 'Free, asked once: register an application on acoustid.org and paste its API key. Enter saves it.' };
+    }
+    if (!GM_getValue('acoustid-user-key', '')) {
+        return { store: 'acoustid-user-key', name: 'AcoustID user key', page: 'https://acoustid.org/api-key',
+            title: 'Free, asked once: your own key from acoustid.org/api-key. Enter saves it.' };
+    }
+    return null;
+}
 // The recordings acoustid.org knows for a fingerprint.
 async function mbtbAcoustidLookup(key, print) {
     for (;;) {
