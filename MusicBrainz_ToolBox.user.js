@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.381
+// @version      1.0.382
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -30527,9 +30527,9 @@ const mbtbTicks = (() => {
             const box = mbtbEl('span', { className: 'mbtb-acid-report', style: 'display:block' });
             box.dataset.medium = at;
             for (const other of item.wrong) {
-                // Ticked only when it is clearly other audio; a close one may be the
-                // same song from another copy.
-                const tick = mbtbEl('input', { type: 'checkbox', checked: item.sure && other.pct < 75, style: 'margin:0 4px 0 0;vertical-align:middle' });
+                // Every one under 75 % is ticked; a closer one may be the same
+                // song from another copy.
+                const tick = mbtbEl('input', { type: 'checkbox', checked: other.pct < 75, style: 'margin:0 4px 0 0;vertical-align:middle' });
                 tick.setAttribute('aria-label', `Unlink ${other.track}`);
                 const line = mbtbEl('label', { style: 'display:block;white-space:nowrap' }, tick,
                     mbtbEl('a', { href: `https://acoustid.org/track/${other.track}`, target: '_blank', title: other.track }, other.track.slice(0, 8)),
@@ -30635,7 +30635,7 @@ const mbtbTicks = (() => {
         }
         // Every other AcoustID on these recordings against the file's audio.
         const linked = await mbtbPrints.tracksOf(checked.map(item => item.recording), say);
-        let wrong = 0, unsure = 0;
+        let wrong = 0;
         for (const [n, item] of checked.entries()) {
             say(`Comparing ${n + 1}/${checked.length}`);
             item.linked = linked.get(item.recording) || [];
@@ -30647,11 +30647,7 @@ const mbtbTicks = (() => {
                 if (match?.same) item.right.push(track);
                 else if (match) item.wrong.push({ track, pct: match.pct, long: match.long });
             }
-            // A new fingerprint that nothing else agrees with may be the wrong
-            // file: its others are listed, not ticked.
-            item.sure = item.known || item.right.length > 0;
             wrong += item.wrong.length;
-            if (item.wrong.length && !item.sure) unsure++;
             say(`Reading annotations ${n + 1}/${checked.length}`);
             const annotation = (await mbtbWs(`recording/${item.recording}?inc=annotation`)).annotation || '';
             // A confirmed AcoustID is never offered for unlinking.
@@ -30662,13 +30658,12 @@ const mbtbTicks = (() => {
             if (!item.known) item.lines[0] = '';
         }
         report(checked, tool, at);
-        const others = checked.flatMap(item => item.wrong.map(other => item.sure && other.pct < 75));
+        const others = checked.flatMap(item => item.wrong.map(other => other.pct < 75));
         const different = others.filter(Boolean).length, partly = others.length - different;
         const idle = !missing.length && !different && !conflicts.length && !checked.some(item => item.lines.length);
         const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length} of ${matched} already on AcoustID.`,
             different ? `${different} other AcoustID${different === 1 ? ' is' : 's are'} different audio (ticked).` : '',
             partly ? `${partly} differ partly or in length (not ticked).` : '',
-            unsure ? `Check ${unsure} unticked track${unsure === 1 ? '' : 's'}.` : '',
             conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : '',
             idle ? 'Nothing to change.' : ''].filter(Boolean).join(' ');
         say(summary, conflicts.length ? 'bad' : 'ok');
@@ -31524,9 +31519,6 @@ const mbtbTicks = (() => {
                     item.tick.setAttribute('aria-label', `Unlink ${item.track}`);
                     cell.append(item.tick);
                 }
-                // A file that matches nothing linked is probably another track:
-                // nothing is ticked, confirmed or offered.
-                if (!confirmed.length) for (const item of rows) { item.tick?.remove(); item.tick = null; }
                 // The file is the baseline now, so the guessed groups no longer apply.
                 for (const item of rows) item.cells[0].textContent = '';
                 const wrong = ticked().length;
@@ -31534,7 +31526,7 @@ const mbtbTicks = (() => {
                     : wrong ? `${wrong} do not match your file` : 'all linked match your file';
                 apply.textContent = label();
                 apply.disabled = false;
-                apply.hidden = !confirmed.length;
+                apply.hidden = !confirmed.length && !wrong;
                 annotated = (await mbtbWs(`recording/${page[1]}?inc=annotation`)).annotation || '';
                 // A file that is not the confirmed audio points at a wrong recording
                 // link on its release: unlinking here would undo the confirmation.
