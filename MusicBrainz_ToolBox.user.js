@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.371
+// @version      1.0.372
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -31023,10 +31023,10 @@ const mbtbTicks = (() => {
         .mbtb-acid-bar { display: inline-block; width: 60px; height: 8px; margin-right: 6px; vertical-align: middle;
             background: rgba(128,128,128,.25); border-radius: 2px; overflow: hidden; }
         .mbtb-acid-bar > span { display: block; height: 100%; }
-        .mbtb-acid-good .mbtb-acid-bar > span { background: #3a9a3a; }
-        .mbtb-acid-doubt .mbtb-acid-bar > span { background: #d9a400; }
-        .mbtb-acid-bad .mbtb-acid-bar > span { background: #e8730c; }
-        tr.mbtb-acid-bad > td:first-child, tr.mbtb-acid-doubt > td:first-child { box-shadow: inset 4px 0 0 #d4ac0d; }
+        td.mbtb-acid-good .mbtb-acid-bar > span { background: #3a9a3a; }
+        td.mbtb-acid-doubt .mbtb-acid-bar > span { background: #d9a400; }
+        td.mbtb-acid-bad .mbtb-acid-bar > span { background: #e8730c; }
+        .acoustid-fingerprints td.mbtb-acid-flag { box-shadow: inset 4px 0 0 #d4ac0d; }
                 .mbtb-acid-status { font-size: 12px; font-weight: normal; margin-left: .6em; }
         .acoustid-fingerprints th.mbtb-acid-col, .acoustid-fingerprints td.mbtb-acid-col { width: 1%; white-space: nowrap; }
         .acoustid-fingerprints tr.mbtb-acid-unlinked > td { background: none; }
@@ -31039,6 +31039,15 @@ const mbtbTicks = (() => {
         const mid = sorted.length >> 1;
         return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     };
+
+    // The mark and colour go on the value that is the reason: Match, Length or both.
+    function flag(item, audio, length) {
+        const match = item.cells[1], other = match.nextElementSibling;
+        match.classList.toggle('mbtb-acid-flag', audio);
+        if (!other) return;
+        other.classList.toggle('mbtb-acid-flag', length);
+        other.style.color = length ? mbtbMatchColor(60) : '';
+    }
 
     function start() {
         const table = document.querySelector('#content .acoustid-fingerprints table.tbl');
@@ -31139,6 +31148,7 @@ const mbtbTicks = (() => {
             const score = others.length ? median(others.map(other => s(item, other))) : 1;
             // Same start but a file of another length (a longer mix, a whole side...): doubtful.
             const kind = score >= SAME ? (fits(item) ? 'good' : 'doubt') : score >= DOUBT ? 'doubt' : 'bad';
+            const audio = score >= SAME ? 'good' : score >= DOUBT ? 'doubt' : 'bad';
             if (item.unlinked) {
                 // An unlinked AcoustID that matches: maybe unlinked by mistake.
                 item.row.classList.add(kind === 'good' ? 'mbtb-acid-relink' : 'mbtb-acid-unlinked');
@@ -31147,7 +31157,8 @@ const mbtbTicks = (() => {
                 if (kind === 'bad') outliers++;
                 item.row.classList.add(`mbtb-acid-${kind}`);
             }
-            cell.className = `mbtb-acid-col mbtb-acid-match mbtb-acid-${kind}`;
+            cell.className = `mbtb-acid-col mbtb-acid-match mbtb-acid-${audio}`;
+            flag(item, !item.unlinked && audio !== 'good', !item.unlinked && !fits(item));
             const pct = Math.round(score * 100);
             cell.replaceChildren(mbtbEl('span', { className: 'mbtb-acid-bar' }, mbtbEl('span', { style: `width:${pct}%` })), `${pct} %`);
             const short = (item.info.data.length < 400 ? ' Short fingerprint: less reliable.' : '')
@@ -31238,7 +31249,9 @@ const mbtbTicks = (() => {
                     const pct = Math.round(Math.max(0, score) * 100);
                     item.score = pct;
                     const cell = item.cells[1];
-                    cell.className = `mbtb-acid-col mbtb-acid-match mbtb-acid-${kind}`;
+                    const audio = whole >= 0.9 ? 'good' : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
+                    cell.className = `mbtb-acid-col mbtb-acid-match mbtb-acid-${audio}`;
+                    flag(item, !item.unlinked && audio !== 'good', !item.unlinked && length !== null && Math.abs(length - duration) > 7);
                     cell.title = `Similarity to your file; ${Math.round(whole * 100)} % of it matches.`;
                     cell.replaceChildren(mbtbEl('span', { className: 'mbtb-acid-bar' }, mbtbEl('span', { style: `width:${pct}%` })), `${pct} %`,
                         kind === 'doubt' ? ' other version' : '');
