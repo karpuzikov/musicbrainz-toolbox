@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.352
+// @version      1.0.353
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25342,7 +25342,14 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             if (REPLACED.some(selector => element.matches(selector))) element.classList.add('mbtb-hidden');
         }
         if (sidebar.classList.contains('mbtb-top')) {
-            arrange(items);
+            // The artwork floats beside the entity's name, not in the columns.
+            const art = items.filter(element => sectionOf.get(element) === 'cover-art');
+            if (art.length) {
+                const holder = document.querySelector('#content > .mbtb-art') || Object.assign(document.createElement('div'), { className: 'mbtb-art' });
+                if (!holder.isConnected) (sidebar.parentElement.querySelector(':scope > [class*="header"]') || sidebar).before(holder);
+                holder.append(...art);
+            }
+            arrange(items.filter(element => !art.includes(element)));
             // The heading right above already names the artist.
             if (document.querySelector('#content p.subheader a[href*="/artist/"]')) {
                 for (const term of sidebar.querySelectorAll('dl.properties > dt')) {
@@ -25555,7 +25562,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
            per section, its heading on top; the cover art to the right. */
         #page > #content { display: block !important; padding-right: 0 !important; }
         #page:has(#sidebar.mbtb-top) { display: block !important; }
-        #sidebar.mbtb-top { display: flex !important; flex-wrap: wrap; align-items: flex-start; clear: both;
+        #sidebar.mbtb-top { display: flex !important; flex-wrap: wrap; align-items: flex-start; clear: left;
             gap: 8px 28px; width: auto !important; box-sizing: border-box; margin: 8px 0; padding: 0 0 8px !important;
             border: 0 !important; border-bottom: 1px solid rgba(128, 128, 128, .45) !important; }
         #sidebar .mbtb-col { min-width: 0; max-width: 250px; }
@@ -25564,8 +25571,10 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         #sidebar .mbtb-col > p { margin: 0 0 3px; }
         #sidebar .mbtb-col:has(> h2.external-links) { order: 1; }
         #sidebar .mbtb-col:has(> #sidebar-tags, > .sidebar-tags) { order: 2; }
-        #sidebar .mbtb-col:has(> .cover-art) { order: 3; margin-left: auto; max-width: 150px; }
-        #sidebar .cover-art img { max-width: 150px !important; max-height: 150px; }
+        #content > .mbtb-art { float: right; display: flex; gap: 8px; align-items: flex-start; margin: 0 0 6px 16px; }
+        .mbtb-art > * { max-width: 150px; margin: 0 !important; }
+        .mbtb-art img { max-width: 150px !important; max-height: 150px; }
+        .mbtb-art ~ .tabs { clear: both; }
         /* Tight tables: headings break before any row does. */
         table.mbtb-squeeze th { white-space: normal !important; }
         table.mbtb-squeeze th, table.mbtb-squeeze td { padding-left: 3px; padding-right: 3px; }
@@ -30154,7 +30163,7 @@ const mbtbTicks = (() => {
     const gid = /^\/release\/([0-9a-f-]{36})(?:\/|$)/i.exec(location.pathname)?.[1];
     if (!gid) return;
     const tidy = () => {
-        const box = document.querySelector('#sidebar .cover-art');
+        const box = document.querySelector('.mbtb-art .cover-art, #sidebar .cover-art');
         const note = box?.querySelector('.cover-art-note');
         if (!note) return;
         // The site's own nodes are only hidden: it may redraw them.
