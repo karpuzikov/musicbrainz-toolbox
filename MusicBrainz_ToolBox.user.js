@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.379
+// @version      1.0.380
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27040,25 +27040,39 @@ function mbtbNotePlan(box, changes) {
     body.replaceChildren(...[annotation, notes].filter(Boolean));
 }
 
-// Adds AcoustIDs to the recording's annotation, through MusicBrainz's own form.
-// Returns '' when done, else what stands in the way.
-async function mbtbNoteAcoustids(recording, tracks) {
-    const path = `/recording/${recording}/edit_annotation`;
+// Adds lines to an entity's annotation, through MusicBrainz's own form, after any
+// text already there. Each entry is { id, line }; an id already confirmed is not
+// added twice. Returns '' when done, else what stands in the way.
+async function mbtbAnnotate(entity, entries, changelog) {
+    const path = `/${entity}/edit_annotation`;
     const response = await mbtbAnswer(path);
     const form = new DOMParser().parseFromString(await response.text(), 'text/html')
         .querySelector('textarea[name="edit-annotation.text"]')?.form;
     if (!form) return 'annotation not saved: sign in at MusicBrainz';
     const body = new URLSearchParams([...form.querySelectorAll('input[type="hidden"][name]')].map(field => [field.name, field.value]));
-    const old = form.querySelector('textarea[name="edit-annotation.text"]').value.replace(/\s+$/, '');
-    const lines = tracks.filter(track => !old.includes(`${track} manually confirmed`))
-        .map(mbtbAnnotationLine);
-    if (!lines.length) return '';
-    body.set('edit-annotation.text', [old, ...lines].filter(Boolean).join('\n'));
-    body.set('edit-annotation.changelog', MBTB_ANNOTATION_NOTE);
+    const old = form.querySelector('textarea[name="edit-annotation.text"]').value;
+    const text = mbtbWithLines(old, entries);
+    if (text === null) return '';
+    body.set('edit-annotation.text', text);
+    body.set('edit-annotation.changelog', changelog);
     const sent = await mbtbAnswer(path, { method: 'POST', body });
     return sent.ok && !/\/(edit_annotation|login)$/.test(new URL(sent.url || path, location.origin).pathname)
         ? '' : `annotation not saved (${sent.status})`;
 }
+
+// The annotation with the missing lines appended, or null when none is missing.
+function mbtbWithLines(old, entries) {
+    const lines = entries.filter(entry => !old.includes(`${entry.id} manually confirmed`)).map(entry => entry.line);
+    return lines.length ? [old.replace(/\s+$/, ''), ...lines].filter(Boolean).join('\n') : null;
+}
+
+const mbtbNoteAcoustids = (recording, tracks) => mbtbAnnotate(`recording/${recording}`,
+    tracks.map(track => ({ id: track, line: mbtbAnnotationLine(track) })), MBTB_ANNOTATION_NOTE);
+
+// A release's annotation names the disc IDs an editor's own CD gave.
+const mbtbDiscLines = ids => ids.map(id => ({ id: `Disc ID ${id}`,
+    line: `Disc ID ${id} manually confirmed as correct for this release (matches an editor's own copy).` }));
+const MBTB_DISC_NOTE = 'Record the confirmed disc ID. Script: https://github.com/karpuzikov/musicbrainz-toolbox';
 
 // After a submission: waits until AcoustID has given each fingerprint its ID
 // (asked every second) and sets it as `track`. `items` are the submitted ones,
@@ -30865,7 +30879,8 @@ const mbtbTicks = (() => {
 })();
 
 // ---------------------------------------------------------------------------
-// Adding a release with a disc ID: the edit note starts by saying so.
+// Adding a release with a disc ID: the edit note starts by saying so, and the
+// release annotation records the disc ID.
 (() => {
     if (!MBTB_ON_MB || !/^\/release\/add\/?$/.test(location.pathname)) return;
     let added = '';
@@ -30883,7 +30898,42 @@ const mbtbTicks = (() => {
         if (!editor.rootField.editNote().includes(MBTB_SCRIPT_URL)) {
             editor.rootField.editNote(`${editor.rootField.editNote()}\nScript: ${MBTB_SCRIPT_URL}`);
         }
+        const annotation = editor.rootField.release?.()?.annotation;
+        const text = annotation && mbtbWithLines(String(annotation() || ''), mbtbDiscLines(ids));
+        if (text) annotation(text);
     }).observe(document.body, { childList: true, subtree: true });
+})();
+
+// ---------------------------------------------------------------------------
+// Attaching a disc ID to a release that is already there: once MusicBrainz has
+// it on the release, the release annotation records it.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const KEY = 'mbtb-attached-disc';
+    if (/^\/cdtoc\/attach\/?$/.test(location.pathname)) {
+        // The confirmation page: remember what "Enter edit" is about to attach.
+        const toc = new URLSearchParams(location.search).get('toc');
+        const form = document.querySelector('textarea[name="confirm.edit_note"]')?.form;
+        const gid = /\/release\/([0-9a-f-]{36})/i.exec(
+            document.querySelector('#page a[href*="/release/"]')?.getAttribute('href') || '')?.[1];
+        if (toc && form && gid) form.addEventListener('submit', () => sessionStorage.setItem(KEY, JSON.stringify({ gid, toc })));
+        return;
+    }
+    const pending = sessionStorage.getItem(KEY);
+    if (!pending) return;
+    sessionStorage.removeItem(KEY);
+    (async () => {
+        const { gid, toc } = JSON.parse(pending);
+        const [, , sectors, ...offsets] = toc.trim().split(/\s+/).map(Number);
+        const release = await mbtbWs(`release/${gid}?inc=discids+recordings`);
+        const disc = (release.media || []).flatMap(medium => medium.discs || [])
+            .find(found => found.sectors === sectors && String(found.offsets) === String(offsets));
+        if (!disc) return;
+        const problem = await mbtbAnnotate(`release/${gid}`, mbtbDiscLines([disc.id]), MBTB_DISC_NOTE);
+        const tool = mbtbUi.tool({ label: 'Disc ID annotation', order: 41 });
+        tool.link.href = `/release/${gid}/edit_annotation`;
+        tool.setStatus(problem || 'written', problem ? 'bad' : 'ok');
+    })().catch(error => console.warn('[MusicBrainz ToolBox] Disc ID annotation', error));
 })();
 
 // ---------------------------------------------------------------------------
