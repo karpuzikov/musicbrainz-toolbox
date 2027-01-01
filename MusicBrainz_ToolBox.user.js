@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.353
+// @version      1.0.354
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28322,14 +28322,12 @@ const mbtbTicks = (() => {
 
     const ticks = mbtbTicks.use({ onChange: () => tracks && assign() });
     const isrcTool = mbtbTrackBar({ label: 'Submit ISRCs', order: 2, inline: true,
-        title: 'Add ISRCs to this release\'s recordings (from Deezer, or pasted)',
-        onOpen: () => { ticks.open(); field.focus(); open().catch(error => isrcTool.setStatus(`ISRC import: ${error.message}`, 'bad')); },
+        title: 'Add ISRCs to this release\'s recordings (from Deezer, or pasted into a track)',
+        onOpen: () => { ticks.open(); open().catch(error => isrcTool.setStatus(`ISRC import: ${error.message}`, 'bad')); },
         onClose: () => { hide(); mbtbTicks.setAll(false); ticks.close(); } });
-    const field = mbtbEl('input', { type: 'text',
-        title: 'Paste the ISRCs in track order; they go to every track, or to the ticked ones' });
     const submit = mbtbFormButton('Submit', 'Submit the new ISRCs shown in the tracklist');
-    submit.disabled = true;
-    isrcTool.set(['Paste ISRCs:', field], ['', submit]);
+    submit.disabled = submit.hidden = true;
+    isrcTool.set(['', submit]);
     // Sign-ins of the application versions: the ID, secret and tokens are dropped.
     GM_deleteValue('mb-oauth');
     GM_deleteValue('mb-oauth-app');
@@ -28398,19 +28396,16 @@ const mbtbTicks = (() => {
     let plan = [];
     let busy = false;
 
-    // Pasted ISRCs go to the ticked tracks, else to all, in order.
+    // ISRCs from the address or Deezer go to the ticked tracks, else to all.
     function assign() {
-        const pasted = field.value.toUpperCase().replace(/-/g, '').match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || [];
         const ticked = new Set(mbtbTicks.ticked());
-        const targets = tracks.map((track, i) => i).filter(i => !ticked.size || ticked.has(tracks[i].gid));
-        values = tracks.map(() => '');
-        targets.forEach((i, n) => { values[i] = (pasted.length ? pasted[n] : prefill[i]) || ''; });
-        // A track's own field wins over the paste.
+        values = tracks.map((track, i) => (!ticked.size || ticked.has(track.gid) ? prefill[i] : '') || '');
+        // A track's own field wins.
         typed.forEach((isrc, i) => { values[i] = isrc; });
-        refresh(Math.max(0, pasted.length - targets.length));
+        refresh();
     }
 
-    function refresh(spare = 0) {
+    function refresh() {
         const byIsrc = new Map();
         values.forEach(isrc => isrc && byIsrc.set(isrc, (byIsrc.get(isrc) || 0) + 1));
         const perRecording = new Map();
@@ -28422,7 +28417,8 @@ const mbtbTicks = (() => {
             const repeated = Boolean(isrc) && byIsrc.get(isrc) > 1;
             const wrong = Boolean(isrc) && !new RegExp(`^${ISRC_RE.source}$`).test(isrc);
             if (mark) {
-                if (mark !== document.activeElement) mark.value = isrc;
+                // The cell already lists what is there: the field does not repeat it.
+                if (mark !== document.activeElement) mark.value = there && !typed.has(i) ? '' : isrc;
                 mark.classList.toggle('mbtb-old', there);
                 mark.classList.toggle('mbtb-new', Boolean(isrc) && !there && !wrong && !repeated);
                 mark.classList.toggle('mbtb-bad', wrong || repeated);
@@ -28436,13 +28432,11 @@ const mbtbTicks = (() => {
             perRecording.set(track.gid, entry);
         });
         plan = [...perRecording];
-        isrcTool.setStatus([already && `${already} already there`,
-            spare && `${spare} too many`].filter(Boolean).join(', '));
+        isrcTool.setStatus(already ? `${already} already there` : '');
         mbtbWord(submit, plan.length ? `Submit ${plan.length} ISRC${plan.length > 1 ? 's' : ''}` : 'Submit');
-        submit.disabled = !plan.length;
+        submit.disabled = submit.hidden = !plan.length;
         mediumButtons();
     }
-    field.addEventListener('input', () => { pressed = false; if (tracks) assign(); });
 
     function hide() {
         stop?.();
@@ -28488,17 +28482,19 @@ const mbtbTicks = (() => {
                 if (isrc) typed.set(at, isrc); else typed.delete(at);
                 assign();
             });
-            // A pasted list fills this track and the ones below it, in order.
+            // A pasted list fills the ticked tracks, else this one and those below.
             mark.addEventListener('paste', event => {
                 const codes = event.clipboardData.getData('text').toUpperCase().replace(/-/g, '')
                     .match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g);
                 if (!codes) return;
                 event.preventDefault();
-                const fit = codes.slice(0, tracks.length - at);
-                fit.forEach((isrc, n) => typed.set(at + n, isrc));
-                mark.value = fit[0];
+                const ticked = new Set(mbtbTicks.ticked());
+                const targets = tracks.map((track, i) => i)
+                    .filter(i => (codes.length > 1 && ticked.size ? ticked.has(tracks[i].gid) : i >= at));
+                targets.slice(0, codes.length).forEach((i, n) => typed.set(i, codes[n]));
+                mark.value = typed.get(at) || '';
                 assign();
-                if (codes.length > fit.length) isrcTool.setStatus(`${codes.length - fit.length} too many`, 'bad');
+                if (codes.length > targets.length) isrcTool.setStatus(`${codes.length - targets.length} too many`, 'bad');
             });
             marks.set(at, mark);
             const cell = row.querySelector(':scope > td.mbtb-isrc');
@@ -28583,7 +28579,6 @@ const mbtbTicks = (() => {
         event.preventDefault();
         if (busy || !plan.length) return;
         busy = true;
-        field.disabled = true;
         submit.disabled = true;
         pressed = true;
         const follow = new MutationObserver(mediumButtons);
@@ -28612,7 +28607,6 @@ const mbtbTicks = (() => {
         isrcTool.setStatus(`${done} of ${done + failed.length + pending} recordings updated`
             + (pending ? `; ${pending} already pending` : '')
             + (failed.length ? `; not sent: ${failed.join('; ')}` : ''), failed.length ? 'bad' : 'ok');
-        field.disabled = false;
         busy = false;
         follow.disconnect();
         mediumButtons();
