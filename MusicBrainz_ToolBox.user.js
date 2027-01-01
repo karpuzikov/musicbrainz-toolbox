@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.356
+// @version      1.0.357
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25341,6 +25341,16 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     tabList?.querySelectorAll(':scope > li > a, :scope > li > span > a').forEach(link => {
         if (unwanted(link)) link.closest('li').classList.add('mbtb-hidden');
     });
+    // "Open edits" and "Editing history" are tabs, at the end of the tab row.
+    if (tabList) {
+        for (const link of sidebar.querySelectorAll('ul.links > li > a[href$="/open_edits"], ul.links > li > a[href$="/edits"]')) {
+            const item = link.parentElement;
+            const before = item.previousElementSibling;
+            tabList.append(item);
+            // A divider that no longer divides anything.
+            if (before?.matches('.separator') && !before.nextElementSibling) before.classList.add('mbtb-hidden');
+        }
+    }
     const sectionOf = new WeakMap();
     // Above the page each section is a column of its own.
     function arrange(items) {
