@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.369
+// @version      1.0.370
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -30392,22 +30392,18 @@ const mbtbTicks = (() => {
         say(summary, 'bad');
         if (!entries.length) return;
         const chosen = () => entries.filter(entry => entry.tick.checked);
-        const button = mbtbFormButton('Relink', 'Open the release editor with the ticked tracks relinked, to check and submit', () => {
+        tool.apply.add('relink', () => chosen().length, async () => {
+            const count = chosen().length;
             mbtbFixTools.openFixes(new Map([[gid, chosen().map(entry => entry.fix)]]));
+            return { done: `release editor opened to relink ${count}: check it and press Enter edit` };
         });
-        const label = () => { button.textContent = `Relink ${chosen().length}`; button.hidden = !chosen().length; };
-        entries.forEach(entry => entry.tick.addEventListener('change', label));
-        label();
-        tool.item.append(mbtbEl('span', { className: `mbtb-relink-${at}`, style: 'display:block' }, button));
+        entries.forEach(entry => entry.tick.addEventListener('change', tool.apply.show));
     }
     // Under each track: the AcoustIDs on its recording that are not the file's
     // audio, ticked, with one button that unlinks the ticked ones.
     function report(items, tool, at) {
-        tool.item.querySelector(`.mbtb-unlink-${at}`)?.remove();
-        tool.item.querySelector(`.mbtb-send-${at}`)?.remove();
         document.querySelectorAll(`.mbtb-acid-report[data-medium="${at}"], .mbtb-track-note[data-medium="${at}"]`)
             .forEach(node => node.remove());
-        tool.item.querySelector(`.mbtb-relink-${at}`)?.remove();
         const ticks = [];
         for (const item of items) {
             if (!item.wrong.length) continue;
@@ -30430,41 +30426,24 @@ const mbtbTicks = (() => {
         }
         if (!ticks.length) return;
         const chosen = () => ticks.filter(entry => entry.tick.checked && !entry.tick.disabled);
-        const note = mbtbEl('span', { role: 'status' });
-        const button = mbtbFormButton('Unlink', 'Unlink the ticked AcoustIDs from their recordings', async () => {
-            if (!button.dataset.armed) {
-                button.dataset.armed = '1';
-                button.textContent = 'Sure?';
-                setTimeout(() => { if (button.dataset.armed) { delete button.dataset.armed; label(); } }, 4000);
-                return;
-            }
-            delete button.dataset.armed;
-            button.disabled = true;
-            for (const entry of chosen()) {
+        tool.apply.add('unlink', () => chosen().length, async () => {
+            const wanted = chosen();
+            for (const [n, entry] of wanted.entries()) {
                 const href = `https://acoustid.org/edit/toggle-track-mbid?track_gid=${entry.track}&mbid=${entry.item.recording}&state=1`;
-                note.textContent = ' unlinking…';
+                tool.apply.say(`Unlinking ${n + 1}/${wanted.length}…`);
                 const problem = await mbtbUnlinkAcoustid(href, entry.pct);
                 if (problem) {
-                    note.replaceChildren(' ', problem === 'login' ? mbtbEl('a', { href, target: '_blank' }, 'Sign in at AcoustID') : problem);
-                    break;
+                    return { done: `${n} unlinked`, problem: problem === 'login'
+                        ? mbtbEl('a', { href, target: '_blank' }, 'Sign in at AcoustID') : problem };
                 }
-                note.textContent = '';
                 entry.tick.disabled = true;
                 entry.line.style.textDecoration = 'line-through';
                 entry.item.linked = entry.item.linked.filter(track => track !== entry.track);
                 mbtbRecCache.put({ [entry.item.recording]: entry.item.linked }, 'a');
             }
-            button.disabled = false;
-            label();
-        });
-        const box = mbtbEl('span', { className: `mbtb-unlink-${at}`, style: 'display:block' }, button, note);
-        const label = () => { button.textContent = `Unlink ${chosen().length}`; button.hidden = !chosen().length; };
-        ticks.forEach(entry => entry.tick.addEventListener('change', () => {
-            delete button.dataset.armed;
-            button.textContent = `Unlink ${chosen().length}`;
-            button.disabled = !chosen().length;
             show();
-        }));
+            return { done: `${wanted.length} unlinked` };
+        });
         const show = () => {
             for (const item of items) {
                 const note_ = mbtbTrackNote(item.recording, at);
@@ -30472,9 +30451,7 @@ const mbtbTicks = (() => {
             }
         };
         show();
-        button.textContent = `Unlink ${chosen().length}`;
-        button.disabled = !chosen().length;
-        tool.item.append(box);
+        ticks.forEach(entry => entry.tick.addEventListener('change', () => { show(); tool.apply.show(); }));
     }
     async function run(at, tool, field) {
         const say = (text, kind) => tool.setStatus(text, kind);
@@ -30569,8 +30546,10 @@ const mbtbTicks = (() => {
             mbtbNotePlan(note_, { confirm: item.lines });
         }
         if (!missing.length && !toWrite) return;
-        const send_ = mbtbFormButton('Submit', 'Send the fingerprints and add these annotations', async () => {
-            send_.disabled = true;
+        let sent_ = false;
+        let submitted = 0;
+        tool.apply.add('send', () => sent_ ? 0 : missing.length + toWrite, async () => {
+            const say = tool.apply.say;
             try {
                 if (missing.length) {
                     say(`Submitting ${missing.length}…`);
@@ -30584,6 +30563,8 @@ const mbtbTicks = (() => {
                     say(`${missing.length} submitted, waiting for their AcoustIDs…`);
                     await mbtbSubmittedTracks(key, answer, missing);
                     for (const sent of missing) sent.item.track = sent.track;
+                    submitted = missing.length;
+                    missing.splice(0); // a retry only annotates
                 }
                 let noted = 0, problem = '';
                 for (const [n, item] of checked.entries()) {
@@ -30592,18 +30573,51 @@ const mbtbTicks = (() => {
                     const failed = await mbtbNoteAcoustids(item.recording, item.lines.map(track => track || item.track).filter(Boolean));
                     if (failed) problem = failed; else noted++;
                 }
-                box.remove();
-                document.querySelectorAll('.mbtb-track-note').forEach(node => node.plan && mbtbNotePlan(node, { confirm: [] }));
-                say(`${missing.length} submitted, ${noted} annotation${noted === 1 ? '' : 's'} added.${problem ? ` ${problem}` : ''}`, problem ? 'bad' : 'ok');
+                sent_ = !problem;
+                if (sent_) document.querySelectorAll('.mbtb-track-note').forEach(node => node.plan && mbtbNotePlan(node, { confirm: [] }));
+                return { done: [submitted ? `${submitted} submitted` : '', noted ? `${noted} annotation${noted === 1 ? '' : 's'} added` : '']
+                    .filter(Boolean).join(', '), problem };
             } catch (error) {
                 if (error.badUser) GM_setValue('acoustid-user-key', '');
                 if (error.badKey) GM_setValue('acoustid-api-key', '');
-                send_.disabled = false;
-                say(error.message, 'bad');
+                return { problem: error.message };
             }
         });
-        const box = mbtbEl('span', { className: `mbtb-send-${at}`, style: 'display:block' }, send_);
-        tool.item.append(box);
+    }
+    // One sidebar link that does everything the notes and ticks describe.
+    function applyLink(at, many) {
+        const tool = mbtbUi.tool({ label: many ? `Apply changes to medium ${at + 1}` : 'Apply changes', order: 2.501 + at / 100,
+            title: 'Submit and annotate, unlink the ticked AcoustIDs and relink the ticked tracks, as shown under each track' });
+        let parts = {}, running = false;
+        const api = {
+            say: text => tool.setStatus(text),
+            show: () => { tool.item.style.display = !running && !Object.values(parts).some(part => part.count()) ? 'none' : ''; },
+            reset: () => { parts = {}; tool.setStatus(''); api.show(); },
+            add: (name, count, run) => { parts[name] = { count, run }; api.show(); },
+        };
+        tool.link.addEventListener('click', async event => {
+            event.preventDefault();
+            if (running) return;
+            running = true;
+            const done = [], problems = [];
+            for (const name of ['send', 'unlink', 'relink']) {
+                if (!parts[name]?.count()) continue;
+                const result = await parts[name].run().catch(error => ({ problem: error.message }));
+                if (result.done) done.push(result.done);
+                if (result.problem) problems.push(result.problem);
+            }
+            running = false;
+            const text = done.join(', ');
+            tool.setStatus(text ? `${text[0].toUpperCase()}${text.slice(1)}.` : '', problems.length ? 'bad' : 'ok');
+            for (const problem of problems) tool.status.append(' ', problem);
+            // A finished list stays readable; the link itself only stays for what is left.
+            tool.link.hidden = !Object.values(parts).some(part => part.count());
+            tool.item.style.display = '';
+        });
+        const reset = api.reset;
+        api.reset = () => { tool.link.hidden = false; reset(); };
+        api.reset();
+        return api;
     }
     mbtbWs(`release/${gid}?inc=recordings+media`).then(({ media = [] }) => media.forEach((medium, at) => {
         const many = media.length > 1;
@@ -30611,11 +30625,13 @@ const mbtbTicks = (() => {
             title: `Send the fingerprints of ${many ? `medium ${at + 1}’s` : 'this release’s'} audio files to acoustid.org, for the recordings that lack them` });
         const field = mbtbEl('input', { type: 'text', style: 'display:none;width:90%' });
         tool.item.append(field);
+        tool.apply = applyLink(at, many);
         let running = false;
         tool.link.addEventListener('click', async event => {
             event.preventDefault();
             if (running) return;
             running = true;
+            tool.apply.reset();
             try { await run(at, tool, field); } catch (error) { tool.setStatus(error.message, 'bad'); }
             running = false;
         });
