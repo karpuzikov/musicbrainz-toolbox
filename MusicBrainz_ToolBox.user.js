@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.376
+// @version      1.0.377
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26962,8 +26962,10 @@ const mbtbUnlinkNote = pct => `Does not match the audio of this recording (${pct
 const MBTB_RELINK_NOTE = 'Relinked tracks whose audio does not match the AcoustID confirmed for their recording';
 // What is about to be written for a track, under its title. Null when the row
 // is not on the page (collapsed medium).
-function mbtbTrackNote(recording, medium) {
-    const cell = document.querySelector(`#content table.medium a[href$="/recording/${recording}"]`)?.closest('td');
+function mbtbTrackNote(recording, medium, track) {
+    const link = `a[href$="/recording/${recording}"]`;
+    const row = track ? document.querySelector(`#content table.medium a[href*="/track/${track}"]`)?.closest('tr') : null;
+    const cell = (row ? row.querySelector(link) : document.querySelector(`#content table.medium ${link}`))?.closest('td');
     if (!cell) return null;
     const found = cell.querySelector(':scope > .mbtb-track-note');
     if (found) return found;
@@ -30394,7 +30396,7 @@ const mbtbTicks = (() => {
                 `${target.title}${target.disambiguation ? ` (${target.disambiguation})` : ''}`) : 'a new recording';
             entries.push({ tick, fix: { medium: medium.position, track: source.id, from: recording, to: target?.id || null,
                 label: `${medium.position}.${source.position} “${title}”`, why: 'audio' } });
-            const note_ = mbtbTrackNote(recording, at);
+            const note_ = mbtbTrackNote(recording, at, source.id);
             (note_ || tool.item).append(mbtbEl('div', {},
                 mbtbEl('label', {}, tick, 'Relink to ', to),
                 mbtbEl('details', {},
@@ -30404,12 +30406,11 @@ const mbtbTicks = (() => {
         say(summary, 'bad');
         if (!entries.length) return;
         const chosen = () => entries.filter(entry => entry.tick.checked && !entry.tick.disabled);
-        tool.apply.add('relink', () => chosen().length, async () => {
-            const count = chosen().length;
-            mbtbFixTools.openFixes(new Map([[gid, chosen().map(entry => entry.fix)]]));
-            for (const entry of chosen()) entry.tick.disabled = true;
-            return { done: `release editor opened to relink ${count}: check it and press Enter edit` };
-        }, () => `relink ${chosen().length} track${chosen().length === 1 ? '' : 's'}`);
+        tool.apply.add('relink', () => ({ relink: chosen().length }), () => {
+            const wanted = chosen();
+            for (const entry of wanted) entry.tick.disabled = true;
+            return wanted.map(entry => entry.fix);
+        });
         entries.forEach(entry => entry.tick.addEventListener('change', tool.apply.show));
     }
     // Under each track: the AcoustIDs on its recording that are not the file's
@@ -30420,7 +30421,8 @@ const mbtbTicks = (() => {
         const ticks = [];
         for (const item of items) {
             if (!item.wrong.length) continue;
-            const row = document.querySelector(`#content table.medium tr a[href*="/recording/${item.recording}"]`)?.closest('tr');
+            const row = (document.querySelector(`#content table.medium a[href*="/track/${item.source?.id}"]`) ||
+                document.querySelector(`#content table.medium a[href*="/recording/${item.recording}"]`))?.closest('tr');
             if (!row) continue;
             const box = mbtbEl('span', { className: 'mbtb-acid-report', style: 'display:block' });
             box.dataset.medium = at;
@@ -30441,7 +30443,7 @@ const mbtbTicks = (() => {
         }
         if (!ticks.length) return;
         const chosen = () => ticks.filter(entry => entry.tick.checked && !entry.tick.disabled);
-        tool.apply.add('unlink', () => chosen().length, async () => {
+        tool.apply.add('unlink', () => ({ unlink: chosen().length }), async () => {
             const wanted = chosen();
             for (const [n, entry] of wanted.entries()) {
                 const href = `https://acoustid.org/edit/toggle-track-mbid?track_gid=${entry.track}&mbid=${entry.item.recording}&state=1`;
@@ -30458,10 +30460,10 @@ const mbtbTicks = (() => {
             }
             show();
             return { done: `${wanted.length} unlinked` };
-        }, () => `unlink ${chosen().length} AcoustID${chosen().length === 1 ? '' : 's'}`);
+        });
         const show = () => {
             for (const item of items) {
-                const note_ = mbtbTrackNote(item.recording, at);
+                const note_ = mbtbTrackNote(item.recording, at, item.source?.id);
                 if (note_) mbtbNotePlan(note_, { unlink: chosen().filter(entry => entry.item === item) });
             }
         };
@@ -30560,7 +30562,7 @@ const mbtbTicks = (() => {
         let toWrite = 0;
         for (const item of checked) {
             if (!item.lines.length) continue;
-            const note_ = mbtbTrackNote(item.recording, at);
+            const note_ = mbtbTrackNote(item.recording, at, item.source?.id);
             toWrite++;
             if (!note_) continue;
             mbtbNotePlan(note_, { confirm: item.lines });
@@ -30568,7 +30570,7 @@ const mbtbTicks = (() => {
         if (!missing.length && !toWrite) return;
         let sent_ = false;
         let submitted = 0;
-        tool.apply.add('send', () => sent_ ? 0 : missing.length + toWrite, async () => {
+        tool.apply.add('send', () => sent_ ? {} : { submit: missing.length, write: toWrite }, async () => {
             const say = tool.apply.say;
             try {
                 if (missing.length) {
@@ -30594,7 +30596,7 @@ const mbtbTicks = (() => {
                     if (failed) problem = failed; else noted++;
                 }
                 sent_ = !problem;
-                if (sent_) document.querySelectorAll('.mbtb-track-note').forEach(node => node.plan && mbtbNotePlan(node, { confirm: [] }));
+                if (sent_) document.querySelectorAll(`.mbtb-track-note[data-medium="${at}"]`).forEach(node => node.plan && mbtbNotePlan(node, { confirm: [] }));
                 return { done: [submitted ? `${submitted} submitted` : '', noted ? `${noted} annotation${noted === 1 ? '' : 's'} added` : '']
                     .filter(Boolean).join(', '), problem };
             } catch (error) {
@@ -30602,24 +30604,23 @@ const mbtbTicks = (() => {
                 if (error.badKey) GM_setValue('acoustid-api-key', '');
                 return { problem: error.message };
             }
-        }, () => [missing.length ? `submit ${missing.length} fingerprint${missing.length === 1 ? '' : 's'}` : '',
-            toWrite ? `write ${toWrite} annotation${toWrite === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '));
+        });
     }
-    // One button beside "Tracklist" that does everything the notes and ticks describe.
-    function applyLink(at, many) {
+    // One button beside "Tracklist" that does, for every medium, everything the
+    // notes and ticks describe.
+    function applyLink(many) {
         // The site's own submit button, as on its edit forms.
-        const button = mbtbEl('button', { type: 'button', className: 'submit positive',
+        const button = mbtbEl('button', { type: 'button', className: 'submit positive', style: 'margin:0',
             title: 'Submit and annotate, unlink the ticked AcoustIDs and relink the ticked tracks, as shown under each track' },
-            many ? `Apply changes to medium ${at + 1}` : 'Apply changes');
-        // Beside the button: what it will do. Then what it did. Both in body text,
-        // not the heading's orange.
-        const ink = `margin-left:8px;color:${getComputedStyle(document.body).color}`;
-        const plan = mbtbEl('span', { style: ink });
+            'Apply changes');
+        // Beside the button, on its line: what it did, then what it will do. In
+        // body text, not the heading's orange.
+        const ink = `color:${getComputedStyle(document.body).color}`;
         const status = mbtbEl('span', { role: 'status', style: ink });
+        const plan = mbtbEl('span', { style: ink });
         const box = mbtbEl('span', { className: 'buttons mbtb-apply',
-            style: 'display:inline-flex;align-items:center;margin:0 0 0 1em;font-size:12px;font-weight:normal;vertical-align:middle' }, button, status, plan);
-        const tool = { link: button, status, item: box,
-            setStatus: text => { status.textContent = text && many ? `Medium ${at + 1}: ${text}` : text; } };
+            style: 'display:inline-flex;align-items:center;gap:10px;margin:0 0 0 1em;font-size:12px;font-weight:normal;vertical-align:middle' },
+            button, status, plan);
         // The site redraws the heading, so it is put back.
         const attach = () => {
             const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2:not(#sidebar h2)');
@@ -30627,50 +30628,72 @@ const mbtbTicks = (() => {
         };
         attach();
         new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
-        let parts = {}, running = false;
-        const api = {
-            say: text => tool.setStatus(text),
-            show: () => {
-                const pending = ['send', 'unlink', 'relink'].map(name => parts[name]?.count() ? parts[name].text() : '').filter(Boolean);
-                plan.textContent = running || !pending.length ? '' : `Will ${pending.join(' · ')}`;
-                if (pending.length) tool.link.hidden = false;
-                tool.item.style.display = !running && !pending.length && !status.textContent ? 'none' : '';
-            },
-            reset: () => { parts = {}; tool.setStatus(''); api.show(); },
-            add: (name, count, run, text) => { parts[name] = { count, run, text }; api.show(); },
+        const parts = new Map();
+        let running = false;
+        const total = part => Object.values(part.totals()).reduce((sum, count) => sum + count, 0);
+        const pending = name => [...parts.values()].filter(part => part.name === name && total(part))
+            .sort((a, b) => a.at - b.at);
+        const show = () => {
+            const sum = {};
+            for (const part of parts.values()) {
+                for (const [key, count] of Object.entries(part.totals())) sum[key] = (sum[key] || 0) + count;
+            }
+            const words = { submit: ['submit', 'fingerprint'], write: ['write', 'annotation'],
+                unlink: ['unlink', 'AcoustID'], relink: ['relink', 'track'] };
+            const text = Object.entries(words).filter(([key]) => sum[key])
+                .map(([key, [verb, noun]]) => `${verb} ${sum[key]} ${noun}${sum[key] === 1 ? '' : 's'}`).join(' · ');
+            plan.textContent = running || !text ? '' : `Will ${text}`;
+            if (text) button.hidden = false;
+            box.style.display = !running && !text && !status.textContent ? 'none' : 'inline-flex';
         };
-        tool.link.addEventListener('click', async event => {
+        button.addEventListener('click', async event => {
             event.preventDefault();
             if (running) return;
             running = true;
             plan.textContent = '';
             const done = [], problems = [];
-            for (const name of ['send', 'unlink', 'relink']) {
-                if (!parts[name]?.count()) continue;
-                const result = await parts[name].run().catch(error => ({ problem: error.message }));
-                if (result.done) done.push(result.done);
-                if (result.problem) problems.push(result.problem);
+            for (const name of ['send', 'unlink']) {
+                for (const part of pending(name)) {
+                    const result = await part.run().catch(error => ({ problem: error.message }));
+                    if (result.done) done.push(many ? `medium ${part.at + 1}: ${result.done}` : result.done);
+                    if (result.problem) problems.push(result.problem);
+                }
+            }
+            const fixes = pending('relink').flatMap(part => part.run());
+            if (fixes.length) {
+                mbtbFixTools.openFixes(new Map([[gid, fixes]]));
+                done.push(`release editor opened to relink ${fixes.length}: check it and press Enter edit`);
             }
             running = false;
-            const text = done.join(', ');
-            tool.setStatus(text ? `${text[0].toUpperCase()}${text.slice(1)}.` : '', problems.length ? 'bad' : 'ok');
-            for (const problem of problems) tool.status.append(' ', problem);
-            // A finished list stays readable; the link itself only stays for what is left.
-            tool.link.hidden = !Object.values(parts).some(part => part.count());
-            api.show();
+            const text = done.join('; ');
+            status.textContent = text ? `${text[0].toUpperCase()}${text.slice(1)}.` : '';
+            for (const problem of problems) status.append(' ', problem);
+            // A finished list stays readable; the button only stays for what is left.
+            button.hidden = ![...parts.values()].some(total);
+            show();
         });
-        const reset = api.reset;
-        api.reset = () => { tool.link.hidden = false; reset(); };
-        api.reset();
-        return api;
+        show();
+        return at => ({
+            say: text => { status.textContent = text; },
+            show,
+            reset: () => {
+                for (const [key, part] of parts) if (part.at === at) parts.delete(key);
+                if (!running) status.textContent = '';
+                button.hidden = false;
+                show();
+            },
+            add: (name, totals, run) => { parts.set(`${at}:${name}`, { at, name, totals, run }); show(); },
+        });
     }
+    let apply;
     mbtbWs(`release/${gid}?inc=recordings+media`).then(({ media = [] }) => media.forEach((medium, at) => {
         const many = media.length > 1;
+        apply ||= applyLink(many);
         const tool = mbtbUi.tool({ label: many ? `Submit AcoustIDs for medium ${at + 1}` : 'Submit AcoustIDs', order: 2.5 + at / 100,
             title: `Send the fingerprints of ${many ? `medium ${at + 1}’s` : 'this release’s'} audio files to acoustid.org, for the recordings that lack them` });
         const field = mbtbEl('input', { type: 'text', style: 'display:none;width:90%' });
         tool.item.append(field);
-        tool.apply = applyLink(at, many);
+        tool.apply = apply(at);
         let running = false;
         tool.link.addEventListener('click', async event => {
             event.preventDefault();
