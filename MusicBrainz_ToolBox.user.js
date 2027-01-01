@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.349
+// @version      1.0.350
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24761,8 +24761,8 @@ function mbtbArtRank(ticked) {
 })();
 
 
-// Apple Music link: a pasted album link (release pages) or artist link (artist
-// pages) gets both relationship types, "purchase for download" and
+// Apple Music link: an album link (release pages) or artist link (artist
+// pages), already there or pasted, gets both relationship types, "purchase for download" and
 // "streaming page". Release and artist add and edit pages. Nothing is submitted.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
@@ -24830,11 +24830,26 @@ function mbtbArtRank(ticked) {
         if (changed) note();
     }
 
+    // Links the page already holds (or a typed one) get the missing type too,
+    // once each: a type taken off by hand stays off.
+    const seen = new Set();
+    const existing = () => {
+        for (const row of document.querySelectorAll('#external-links-editor tr.external-link-item')) {
+            const href = row.querySelector('a.url')?.getAttribute('href');
+            if (!row.id || seen.has(row.id) || !APPLE.test(href || '')) continue;
+            seen.add(row.id);
+            addTypes(row.id);
+        }
+    };
+    new MutationObserver(existing).observe(document.body, { childList: true, subtree: true });
+    existing();
+
     document.addEventListener('input', event => {
         const input = event.target;
         if (!/^insertFrom/.test(event.inputType || '') || !APPLE.test(input.value || '')) return;
         const id = input.closest?.('#external-links-editor tr.external-link-item')?.id;
         if (!id) return;
+        seen.add(id);
         // Leaving the field makes the editor accept the link and offer its types.
         setTimeout(() => { input.blur(); addTypes(id); }, 100);
     });
