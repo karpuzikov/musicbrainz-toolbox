@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.365
+// @version      1.0.366
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -728,6 +728,8 @@ async function mbtbRowId(gid) {
 }
 // MusicBrainz web service JSON, retried every second until it answers
 // (network error, timeout, 429, 5xx), like every MB request.
+// Set by the wrong-recordings tool; used by Submit AcoustIDs too.
+let mbtbFixTools;
 async function mbtbWs(path) {
     for (;;) {
         try {
@@ -23108,7 +23110,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             }
             if (done.length) {
                 editor.rootField.editNote(mbtbNote(editor.rootField.editNote(),
-                    `Relinked tracks whose title or length did not match their recording:\n${done.join('\n')}`, SCRIPT));
+                    `${fixes.every(fix => fix.why === 'audio') ? MBTB_RELINK_NOTE
+                        : 'Relinked tracks whose title or length did not match their recording'}:\n${done.join('\n')}`, SCRIPT));
             }
             const problems = skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '';
             if (!submit || skipped.length || !done.length) {
@@ -23359,6 +23362,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         button.addEventListener('click', () => openFixes(releases));
         return button;
     }
+
+    mbtbFixTools = { suggest, openFixes };
 
     // wrongTracks: [{release, medium, track}] sharing one cell.
     async function report(cell, wrongTracks, brief) {
@@ -26957,20 +26962,22 @@ async function mbtbNotConfirmedAudio(recording, print) {
 const mbtbAnnotationLine = track => `AcoustID ${track} manually confirmed as correct for this recording (matches an editor's own copy).`;
 const MBTB_ANNOTATION_NOTE = 'Record the confirmed AcoustID. Script: https://github.com/karpuzikov/musicbrainz-toolbox';
 const mbtbUnlinkNote = pct => `Does not match the audio of this recording (${pct} % alike). Script: https://github.com/karpuzikov/musicbrainz-toolbox`;
-// The texts that are about to be sent, shown before anything is.
-function mbtbNotePreview(className) {
-    const box = mbtbEl('div', { className, style: 'white-space:pre-wrap;overflow:auto;max-height:16em;font-size:11px;font-weight:normal;'
-        + 'line-height:1.35;padding:4px 6px;margin:4px 0;border:1px solid rgba(128,128,128,.5);overflow-wrap:anywhere' });
-    box.show = ({ annotations = [], unlinks = [] }) => {
-        const parts = [];
-        if (annotations.length) parts.push('Annotation:', ...annotations, `Edit note: ${MBTB_ANNOTATION_NOTE}`);
-        if (unlinks.length) parts.push('AcoustID unlink note:', ...unlinks);
-        box.textContent = parts.join('\n');
-        box.hidden = !parts.length;
-    };
-    box.hidden = true;
+const MBTB_RELINK_NOTE = 'Relinked tracks whose audio does not match the AcoustID confirmed for their recording';
+// What is about to be written for a track, under its title. Null when the row
+// is not on the page (collapsed medium).
+function mbtbTrackNote(recording, medium) {
+    const cell = document.querySelector(`#content table.medium a[href$="/recording/${recording}"]`)?.closest('td');
+    if (!cell) return null;
+    const found = cell.querySelector(':scope > .mbtb-track-note');
+    if (found) return found;
+    // width:0 + min-width:100% keeps a long line from widening the column.
+    const box = mbtbEl('div', { className: 'mbtb-track-note',
+        style: 'width:0;min-width:100%;font-size:11px;font-weight:normal;line-height:1.4;overflow-wrap:anywhere' });
+    box.dataset.medium = medium;
+    cell.append(box);
     return box;
 }
+const mbtbNoteLines = (box, lines) => box.replaceChildren(...lines.map(line => mbtbEl('div', {}, line)));
 
 // Adds AcoustIDs to the recording's annotation, through MusicBrainz's own form.
 // Returns '' when done, else what stands in the way.
@@ -30108,10 +30115,17 @@ const mbtbTicks = (() => {
         attach();
         new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
         if (!missing.length) { button.hidden = true; return; }
-        const preview = mbtbNotePreview('mbtb-send-note');
-        preview.show({ annotations: missing.map(item => `${item.title}: ${mbtbAnnotationLine('(assigned when submitted)')}`) });
-        box.append(preview);
-        button.addEventListener('click', () => { if (GM_getValue('acoustid-user-key', '')) preview.remove(); });
+        // Under each track; the tracklist may still be drawing.
+        const notes = () => {
+            for (const item of missing) {
+                const note_ = !button.isConnected || button.hidden ? null : mbtbTrackNote(item.recording, 0);
+                if (note_ && !note_.childElementCount) {
+                    mbtbNoteLines(note_, [`Annotation: ${mbtbAnnotationLine('(assigned when submitted)')}`, `Edit note: ${MBTB_ANNOTATION_NOTE}`]);
+                }
+            }
+        };
+        notes();
+        new MutationObserver(notes).observe(document.body, { childList: true, subtree: true });
     }
 
     (async () => {
@@ -30281,7 +30295,7 @@ const mbtbTicks = (() => {
         // As many folders as media: the one at this medium's place.
         const best = found.length === 1 ? found[0] : groups.length === media.length && found.find(item => item.place === at);
         if (!best) throw new Error(`Nothing sent. ${found.length} folders fit ${what}; choose only its folder.`);
-        return best.tracks.map((track, i) => ({ print: best.prints[i], recording: track.recording?.id }));
+        return best.tracks.map((track, i) => ({ print: best.prints[i], recording: track.recording?.id, source: track }));
     }
     async function send(fields) {
         for (;;) {
@@ -30298,12 +30312,57 @@ const mbtbTicks = (() => {
             await new Promise(resolve => setTimeout(resolve, 1000));
         }
     }
+    // A ticked line under each conflicting track, and one button that opens the
+    // release editor with all of them relinked, for review.
+    async function relink(conflicts, medium, tool, at, say, summary) {
+        const entries = [];
+        for (const [i, conflict] of conflicts.entries()) {
+            say(`Looking for recordings ${i + 1}/${conflicts.length}`);
+            const { source, recording, results } = conflict;
+            if (!source?.id) continue;
+            const length = (source.length || 0) / 1000;
+            let target = null;
+            const heard = results.filter(result => result.score >= 0.8).sort((a, b) => b.score - a.score)
+                .flatMap(result => result.recordings || []).filter(item => item.id !== recording);
+            for (const candidate of heard.slice(0, 5)) {
+                const data = await mbtbWs(`recording/${candidate.id}`).catch(() => null);
+                if (data?.id && data.id !== recording && (!data.length || !length || Math.abs(data.length / 1000 - length) <= 7)) {
+                    target = data;
+                    break;
+                }
+            }
+            target ||= await mbtbFixTools?.suggest(source) || null;
+            const title = source.title;
+            const tick = mbtbEl('input', { type: 'checkbox', checked: true, style: 'margin:0 4px 0 0;vertical-align:middle' });
+            tick.setAttribute('aria-label', `Relink ${title}`);
+            const to = target ? mbtbEl('a', { href: `/recording/${target.id}`, target: '_blank' },
+                `${target.title}${target.disambiguation ? ` (${target.disambiguation})` : ''}`) : 'a new recording';
+            entries.push({ tick, fix: { medium: medium.position, track: source.id, from: recording, to: target?.id || null,
+                label: `${medium.position}.${source.position} “${title}”`, why: 'audio' } });
+            const note_ = mbtbTrackNote(recording, at);
+            (note_ || tool.item).append(mbtbEl('div', {},
+                mbtbEl('label', {}, tick, `Wrong recording (${conflict.other}). Relink to `, to),
+                mbtbEl('div', {}, `Edit note: ${MBTB_RELINK_NOTE}`)));
+        }
+        say(summary, 'bad');
+        if (!entries.length) return;
+        const chosen = () => entries.filter(entry => entry.tick.checked);
+        const button = mbtbFormButton('Relink', 'Open the release editor with the ticked tracks relinked, to check and submit', () => {
+            mbtbFixTools.openFixes(new Map([[gid, chosen().map(entry => entry.fix)]]));
+        });
+        const label = () => { button.textContent = `Relink ${chosen().length}`; button.hidden = !chosen().length; };
+        entries.forEach(entry => entry.tick.addEventListener('change', label));
+        label();
+        tool.item.append(mbtbEl('span', { className: `mbtb-relink-${at}`, style: 'display:block' }, button));
+    }
     // Under each track: the AcoustIDs on its recording that are not the file's
     // audio, ticked, with one button that unlinks the ticked ones.
     function report(items, tool, at) {
         tool.item.querySelector(`.mbtb-unlink-${at}`)?.remove();
         tool.item.querySelector(`.mbtb-send-${at}`)?.remove();
-        document.querySelectorAll(`.mbtb-acid-report[data-medium="${at}"]`).forEach(node => node.remove());
+        document.querySelectorAll(`.mbtb-acid-report[data-medium="${at}"], .mbtb-track-note[data-medium="${at}"]`)
+            .forEach(node => node.remove());
+        tool.item.querySelector(`.mbtb-relink-${at}`)?.remove();
         const ticks = [];
         for (const item of items) {
             if (!item.wrong.length) continue;
@@ -30361,9 +30420,17 @@ const mbtbTicks = (() => {
             button.disabled = !chosen().length;
             show();
         }));
-        const preview = mbtbNotePreview('mbtb-unlink-note');
-        const show = () => preview.show({ unlinks: chosen().map(entry => `${entry.track.slice(0, 8)}: ${mbtbUnlinkNote(entry.pct)}`) });
-        box.append(preview);
+        const show = () => {
+            for (const item of items) {
+                const mine = chosen().filter(entry => entry.item === item);
+                const lines = mine.map(entry => `Unlink note for ${entry.track.slice(0, 8)}: ${mbtbUnlinkNote(entry.pct)}`);
+                const note_ = mbtbTrackNote(item.recording, at);
+                if (!note_) continue;
+                let part = note_.querySelector('.mbtb-note-unlink');
+                if (!part) note_.append(part = mbtbEl('div', { className: 'mbtb-note-unlink' }));
+                mbtbNoteLines(part, lines);
+            }
+        };
         show();
         button.textContent = `Unlink ${chosen().length}`;
         button.disabled = !chosen().length;
@@ -30380,7 +30447,7 @@ const mbtbTicks = (() => {
         const files = await pick();
         if (!files) { say(''); return; }
         say('Opening…');
-        const release = await mbtbWs(`release/${gid}?inc=recordings+media`);
+        const release = await mbtbWs(`release/${gid}?inc=recordings+media+artist-credits`);
         const media = release.media || [];
         const lengths = [media[at]?.pregap, ...(media[at]?.tracks || []), ...(media[at]?.['data-tracks'] || [])]
             .filter(Boolean).map(track => (track.length || 0) / 1000);
@@ -30399,15 +30466,17 @@ const mbtbTicks = (() => {
             }
         }
         const paired = pair(media, at, [...groups.values()]);
-        const missing = [], held = [], checked = [];
+        const missing = [], conflicts = [], checked = [];
         let matched = 0;
-        for (const [n, { print, recording }] of paired.entries()) {
+        for (const [n, { print, recording, source }] of paired.entries()) {
             if (!recording) continue;
             matched++;
             say(`Checking ${matched}/${paired.length}`);
             const results = await mbtbAcoustidLookup(key, print);
             const other = await mbtbNotConfirmedAudio(recording, print);
-            if (other) { held.push(`track ${n + 1} (${other})`); continue; }
+            // Another audio than the confirmed one: the track is on the wrong
+            // recording, so nothing is sent or unlinked for it.
+            if (other) { conflicts.push({ n, print, recording, source, results, other }); continue; }
             // The AcoustID that already links this file to the recording.
             const own = results.filter(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))
                 .sort((a, b) => b.score - a.score)[0];
@@ -30436,21 +30505,33 @@ const mbtbTicks = (() => {
             if (item.wrong.length && !item.sure) unsure++;
             say(`Reading annotations ${n + 1}/${checked.length}`);
             const annotation = (await mbtbWs(`recording/${item.recording}?inc=annotation`)).annotation || '';
+            // A confirmed AcoustID is never offered for unlinking.
+            wrong -= item.wrong.length;
+            item.wrong = item.wrong.filter(other => !annotation.includes(`${other.track} manually confirmed`));
+            wrong += item.wrong.length;
             item.lines = [item.track, ...item.right].filter(track => !track || !annotation.includes(`${track} manually confirmed`));
             if (!item.known) item.lines[0] = '';
         }
         report(checked, tool, at);
-        const annotations = checked.flatMap((item, n) => item.lines.map(track =>
-            `${n + 1}: ${mbtbAnnotationLine(track || '(new, assigned when submitted)')}`));
-        const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `All ${matched} already on AcoustID.`,
+        const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length} of ${matched} already on AcoustID.`,
             wrong ? `${wrong} other AcoustID${wrong === 1 ? ' does' : 's do'} not match your files.` : 'No others differ.',
             unsure ? `Check ${unsure} unticked track${unsure === 1 ? '' : 's'}.` : '',
-            held.length ? `Not sent: ${held.join(', ')}.` : ''].filter(Boolean).join(' ');
-        say(summary, held.length ? 'bad' : 'ok');
-        if (!missing.length && !annotations.length) return;
+            conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : ''].filter(Boolean).join(' ');
+        say(summary, conflicts.length ? 'bad' : 'ok');
+        if (conflicts.length) await relink(conflicts, media[at], tool, at, say, summary);
         // Nothing is submitted or written until the texts have been seen.
-        const preview = mbtbNotePreview(`mbtb-send-note`);
-        preview.show({ annotations });
+        let toWrite = 0;
+        for (const item of checked) {
+            if (!item.lines.length) continue;
+            const note_ = mbtbTrackNote(item.recording, at);
+            toWrite++;
+            if (!note_) continue;
+            const part = mbtbEl('div', { className: 'mbtb-note-send' });
+            mbtbNoteLines(part, [...item.lines.map(track => `Annotation: ${mbtbAnnotationLine(track || '(new, assigned when submitted)')}`),
+                `Edit note: ${MBTB_ANNOTATION_NOTE}`]);
+            note_.prepend(part);
+        }
+        if (!missing.length && !toWrite) return;
         const send_ = mbtbFormButton('Submit', 'Send the fingerprints and add these annotations', async () => {
             send_.disabled = true;
             try {
@@ -30475,6 +30556,7 @@ const mbtbTicks = (() => {
                     if (failed) problem = failed; else noted++;
                 }
                 box.remove();
+                document.querySelectorAll('.mbtb-note-send').forEach(node => node.remove());
                 say(`${missing.length} submitted, ${noted} annotation${noted === 1 ? '' : 's'} added.${problem ? ` ${problem}` : ''}`, problem ? 'bad' : 'ok');
             } catch (error) {
                 if (error.badUser) GM_setValue('acoustid-user-key', '');
@@ -30483,7 +30565,7 @@ const mbtbTicks = (() => {
                 say(error.message, 'bad');
             }
         });
-        const box = mbtbEl('span', { className: `mbtb-send-${at}`, style: 'display:block' }, preview, send_);
+        const box = mbtbEl('span', { className: `mbtb-send-${at}`, style: 'display:block' }, send_);
         tool.item.append(box);
     }
     mbtbWs(`release/${gid}?inc=recordings+media`).then(({ media = [] }) => media.forEach((medium, at) => {
@@ -31045,14 +31127,23 @@ const mbtbTicks = (() => {
         });
         apply.hidden = true;
         status.after(' ', pick, ' ', apply, input);
-        const preview = mbtbNotePreview('mbtb-acid-preview');
-        status.closest('h2')?.after(preview);
         let annotated = '';
-        const show = () => preview.show(apply.hidden ? {} : {
-            annotations: confirmed.filter(item => !item.tick?.checked && !annotated.includes(`${item.track} manually confirmed`))
-                .map(item => mbtbAnnotationLine(item.track)),
-            unlinks: ticked().map(item => `${item.track.slice(0, 8)}: ${mbtbUnlinkNote(item.score)}`),
-        });
+        const show = () => {
+            for (const item of rows) {
+                item.note?.remove();
+                item.note = null;
+                if (apply.hidden) continue;
+                const lines = [];
+                if (item.tick?.checked) lines.push(`Unlink note: ${mbtbUnlinkNote(item.score)}`);
+                else if (confirmed.includes(item) && !annotated.includes(`${item.track} manually confirmed`)) {
+                    lines.push(`Annotation: ${mbtbAnnotationLine(item.track)}`, `Edit note: ${MBTB_ANNOTATION_NOTE}`);
+                }
+                if (!lines.length) continue;
+                item.note = mbtbEl('div', { style: 'width:0;min-width:100%;font-size:11px;white-space:normal;overflow-wrap:anywhere' });
+                mbtbNoteLines(item.note, lines);
+                item.row.cells[0].append(item.note);
+            }
+        };
         const seconds = text => { const m = String(text).match(/(?:(\d+):)?(\d+):(\d\d)/); return m ? (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3] : null; };
         input.addEventListener('change', async () => {
             const file = input.files[0];
@@ -31100,6 +31191,15 @@ const mbtbTicks = (() => {
                 apply.disabled = false;
                 apply.hidden = !confirmed.length;
                 annotated = (await mbtbWs(`recording/${page[1]}?inc=annotation`)).annotation || '';
+                // A file that is not the confirmed audio points at a wrong recording
+                // link on its release: unlinking here would undo the confirmation.
+                const known = rows.filter(item => annotated.includes(`${item.track} manually confirmed`));
+                if (known.length && !known.some(item => confirmed.includes(item))) {
+                    apply.hidden = true;
+                    status.textContent = 'not the confirmed audio: run Submit AcoustIDs on its release to relink';
+                }
+                for (const item of known) if (item.tick) item.tick.checked = false;
+                apply.textContent = label();
                 show();
             } catch (error) {
                 status.textContent = `file not read: ${error.message}`;
