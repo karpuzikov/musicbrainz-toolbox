@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.354
+// @version      1.0.355
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25563,8 +25563,8 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         #page > #content { display: block !important; padding-right: 0 !important; }
         #page:has(#sidebar.mbtb-top) { display: block !important; }
         #sidebar.mbtb-top { display: flex !important; flex-wrap: wrap; align-items: flex-start; clear: left;
-            gap: 8px 28px; width: auto !important; box-sizing: border-box; margin: 8px 0; padding: 0 0 8px !important;
-            border: 0 !important; border-bottom: 1px solid rgba(128, 128, 128, .45) !important; }
+            gap: 8px 28px; width: auto !important; box-sizing: border-box; margin: 8px 0; padding: 0 !important;
+            border: 0 !important; }
         #sidebar .mbtb-col { min-width: 0; max-width: 250px; }
         #sidebar .mbtb-col:not(:has(> :not(.mbtb-hidden, script, a.listenbrainz-button))) { display: none; }
         #sidebar .mbtb-col h2 { font-size: 13px !important; margin: 0 0 3px !important; }
