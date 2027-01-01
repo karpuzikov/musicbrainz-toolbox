@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.367
+// @version      1.0.368
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26977,7 +26977,35 @@ function mbtbTrackNote(recording, medium) {
     cell.append(box);
     return box;
 }
-const mbtbNoteLines = (box, lines) => box.replaceChildren(...lines.map(line => mbtbEl('div', {}, line)));
+// One short line saying what will happen; opening it shows the exact texts, each
+// under its label. `changes` replaces .confirm (AcoustIDs, '' while new) or
+// .unlink ([{ track, pct }]), so the two can be set separately.
+function mbtbNotePlan(box, changes) {
+    const plan = box.plan = { confirm: [], unlink: [], ...box.plan, ...changes };
+    let details = box.querySelector(':scope > .mbtb-note-plan');
+    if (!details) {
+        details = mbtbEl('details', { className: 'mbtb-note-plan' },
+            mbtbEl('summary', { style: 'cursor:pointer;width:max-content;max-width:100%' }),
+            mbtbEl('div', { style: 'display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;margin:4px 0 6px 12px' }));
+        box.prepend(details);
+    }
+    const [summary, grid] = details.children;
+    const { confirm, unlink } = plan;
+    details.hidden = !confirm.length && !unlink.length;
+    const short = track => track ? track.slice(0, 8) : 'new AcoustID';
+    summary.textContent = [confirm.length ? `Confirm ${confirm.map(short).join(', ')}` : '',
+        unlink.length ? `Unlink ${unlink.map(entry => short(entry.track)).join(', ')}` : ''].filter(Boolean).join(' · ');
+    grid.replaceChildren();
+    const row = (label, ...content) => grid.append(mbtbEl('div', { style: 'opacity:.65' }, label), mbtbEl('div', {}, ...content));
+    // The link each note ends with, short enough not to wrap.
+    const note = text => {
+        const [words, url] = text.split('Script: ');
+        return url ? [words, 'Script: ', mbtbEl('a', { href: url, target: '_blank', title: url }, 'ToolBox')] : [words];
+    };
+    confirm.forEach((track, i) => row(i ? '' : 'Annotation', mbtbAnnotationLine(track || '(assigned when submitted)')));
+    if (confirm.length) row('Edit note', ...note(MBTB_ANNOTATION_NOTE));
+    unlink.forEach(entry => row(`Unlink ${short(entry.track)}`, ...note(mbtbUnlinkNote(entry.pct))));
+}
 
 // Adds AcoustIDs to the recording's annotation, through MusicBrainz's own form.
 // Returns '' when done, else what stands in the way.
@@ -30120,7 +30148,7 @@ const mbtbTicks = (() => {
             for (const item of missing) {
                 const note_ = !button.isConnected || button.hidden ? null : mbtbTrackNote(item.recording, 0);
                 if (note_ && !note_.childElementCount) {
-                    mbtbNoteLines(note_, [`Annotation: ${mbtbAnnotationLine('(assigned when submitted)')}`, `Edit note: ${MBTB_ANNOTATION_NOTE}`]);
+                    mbtbNotePlan(note_, { confirm: [''] });
                 }
             }
         };
@@ -30341,8 +30369,10 @@ const mbtbTicks = (() => {
                 label: `${medium.position}.${source.position} “${title}”`, why: 'audio' } });
             const note_ = mbtbTrackNote(recording, at);
             (note_ || tool.item).append(mbtbEl('div', {},
-                mbtbEl('label', {}, tick, `Wrong recording (${conflict.other}). Relink to `, to),
-                mbtbEl('div', {}, `Edit note: ${MBTB_RELINK_NOTE}`)));
+                mbtbEl('label', {}, tick, 'Relink to ', to),
+                mbtbEl('details', {},
+                    mbtbEl('summary', { style: 'cursor:pointer;width:max-content;max-width:100%' }, `Wrong recording: ${parseInt(conflict.other, 10)} % match`),
+                    mbtbEl('div', { style: 'margin:4px 0 6px 12px' }, mbtbEl('span', { style: 'opacity:.65' }, 'Edit note '), MBTB_RELINK_NOTE))));
         }
         say(summary, 'bad');
         if (!entries.length) return;
@@ -30422,13 +30452,8 @@ const mbtbTicks = (() => {
         }));
         const show = () => {
             for (const item of items) {
-                const mine = chosen().filter(entry => entry.item === item);
-                const lines = mine.map(entry => `Unlink note for ${entry.track.slice(0, 8)}: ${mbtbUnlinkNote(entry.pct)}`);
                 const note_ = mbtbTrackNote(item.recording, at);
-                if (!note_) continue;
-                let part = note_.querySelector('.mbtb-note-unlink');
-                if (!part) note_.append(part = mbtbEl('div', { className: 'mbtb-note-unlink' }));
-                mbtbNoteLines(part, lines);
+                if (note_) mbtbNotePlan(note_, { unlink: chosen().filter(entry => entry.item === item) });
             }
         };
         show();
@@ -30526,10 +30551,7 @@ const mbtbTicks = (() => {
             const note_ = mbtbTrackNote(item.recording, at);
             toWrite++;
             if (!note_) continue;
-            const part = mbtbEl('div', { className: 'mbtb-note-send' });
-            mbtbNoteLines(part, [...item.lines.map(track => `Annotation: ${mbtbAnnotationLine(track || '(new, assigned when submitted)')}`),
-                `Edit note: ${MBTB_ANNOTATION_NOTE}`]);
-            note_.prepend(part);
+            mbtbNotePlan(note_, { confirm: item.lines });
         }
         if (!missing.length && !toWrite) return;
         const send_ = mbtbFormButton('Submit', 'Send the fingerprints and add these annotations', async () => {
@@ -30556,7 +30578,7 @@ const mbtbTicks = (() => {
                     if (failed) problem = failed; else noted++;
                 }
                 box.remove();
-                document.querySelectorAll('.mbtb-note-send').forEach(node => node.remove());
+                document.querySelectorAll('.mbtb-track-note').forEach(node => node.plan && mbtbNotePlan(node, { confirm: [] }));
                 say(`${missing.length} submitted, ${noted} annotation${noted === 1 ? '' : 's'} added.${problem ? ` ${problem}` : ''}`, problem ? 'bad' : 'ok');
             } catch (error) {
                 if (error.badUser) GM_setValue('acoustid-user-key', '');
@@ -31133,14 +31155,12 @@ const mbtbTicks = (() => {
                 item.note?.remove();
                 item.note = null;
                 if (apply.hidden) continue;
-                const lines = [];
-                if (item.tick?.checked) lines.push(`Unlink note: ${mbtbUnlinkNote(item.score)}`);
-                else if (confirmed.includes(item) && !annotated.includes(`${item.track} manually confirmed`)) {
-                    lines.push(`Annotation: ${mbtbAnnotationLine(item.track)}`, `Edit note: ${MBTB_ANNOTATION_NOTE}`);
-                }
-                if (!lines.length) continue;
+                const plan = item.tick?.checked ? { unlink: [{ track: item.track, pct: item.score }] }
+                    : confirmed.includes(item) && !annotated.includes(`${item.track} manually confirmed`)
+                        ? { confirm: [item.track] } : null;
+                if (!plan) continue;
                 item.note = mbtbEl('div', { style: 'width:0;min-width:100%;font-size:11px;white-space:normal;overflow-wrap:anywhere' });
-                mbtbNoteLines(item.note, lines);
+                mbtbNotePlan(item.note, plan);
                 item.row.cells[0].append(item.note);
             }
         };
