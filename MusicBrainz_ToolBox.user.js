@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.370
+// @version      1.0.371
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26986,6 +26986,14 @@ function mbtbTrackNote(recording, medium) {
     }
     return box;
 }
+// How alike an AcoustID is to the audio: green the same, yellow unsure, orange
+// other audio. Lighter shades on a dark page.
+function mbtbMatchColor(pct) {
+    const [r = 255, g = 255, b = 255] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) || [];
+    const dark = r * .299 + g * .587 + b * .114 < 128;
+    return (dark ? ['#7fd17f', '#f0cc50', '#ff9f5a'] : ['#2b7a2f', '#7d5f00', '#b34700'])[pct >= 80 ? 0 : pct >= 50 ? 1 : 2];
+}
+
 // One short line saying what will happen; opening it shows the exact texts, each
 // under its label. `changes` replaces .confirm (AcoustIDs, '' while new) or
 // .unlink ([{ track, pct }]), so the two can be set separately.
@@ -30418,7 +30426,7 @@ const mbtbTicks = (() => {
                 tick.setAttribute('aria-label', `Unlink ${other.track}`);
                 const line = mbtbEl('label', { style: 'display:block;white-space:nowrap' }, tick,
                     mbtbEl('a', { href: `https://acoustid.org/track/${other.track}`, target: '_blank', title: other.track }, other.track.slice(0, 8)),
-                    ` ${other.pct} %`);
+                    ' ', mbtbEl('span', { style: `color:${mbtbMatchColor(other.pct)}` }, `${other.pct} % match`));
                 box.append(line);
                 ticks.push({ tick, line, item, ...other });
             }
@@ -30584,10 +30592,23 @@ const mbtbTicks = (() => {
             }
         });
     }
-    // One sidebar link that does everything the notes and ticks describe.
+    // One button beside "Tracklist" that does everything the notes and ticks describe.
     function applyLink(at, many) {
-        const tool = mbtbUi.tool({ label: many ? `Apply changes to medium ${at + 1}` : 'Apply changes', order: 2.501 + at / 100,
-            title: 'Submit and annotate, unlink the ticked AcoustIDs and relink the ticked tracks, as shown under each track' });
+        // The site's own submit button, as on its edit forms.
+        const button = mbtbEl('button', { type: 'button', className: 'submit positive',
+            title: 'Submit and annotate, unlink the ticked AcoustIDs and relink the ticked tracks, as shown under each track' },
+            many ? `Apply changes to medium ${at + 1}` : 'Apply changes');
+        const status = mbtbEl('span', { role: 'status', style: 'margin-left:8px' });
+        const box = mbtbEl('span', { className: 'buttons mbtb-apply',
+            style: 'display:inline-block;margin:0 0 0 1em;font-size:12px;font-weight:normal;vertical-align:middle' }, button, status);
+        const tool = { link: button, status, item: box, setStatus: text => { status.textContent = text; } };
+        // The site redraws the heading, so it is put back.
+        const attach = () => {
+            const heading = document.querySelector('#content h2.tracklist') || document.querySelector('#content h2:not(#sidebar h2)');
+            if (heading && !box.isConnected) heading.append(box);
+        };
+        attach();
+        new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
         let parts = {}, running = false;
         const api = {
             say: text => tool.setStatus(text),
