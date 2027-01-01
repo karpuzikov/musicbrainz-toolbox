@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.373
+// @version      1.0.374
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26912,7 +26912,8 @@ function mbtbSameAudio(print, info) {
     if (!info.data.length || !print.prints?.length) return null;
     const [, minutes, rest] = /(\d+):(\d\d)$/.exec(info.length) || [];
     const length = minutes === undefined ? null : Number(minutes) * 60 + Number(rest);
-    return { same: mbtbPrints.coverage(print.prints, info.data) >= 0.9 && (length === null || Math.abs(length - print.duration) <= 7),
+    const off = length !== null && Math.abs(length - print.duration) > 7;
+    return { same: mbtbPrints.coverage(print.prints, info.data) >= 0.9 && !off, long: off ? `${minutes}:${rest}` : '',
         pct: Math.round(Math.max(0, mbtbPrints.similarity(print.prints, info.data)) * 100) };
 }
 
@@ -30429,7 +30430,9 @@ const mbtbTicks = (() => {
                 tick.setAttribute('aria-label', `Unlink ${other.track}`);
                 const line = mbtbEl('label', { style: 'display:block;white-space:nowrap' }, tick,
                     mbtbEl('a', { href: `https://acoustid.org/track/${other.track}`, target: '_blank', title: other.track }, other.track.slice(0, 8)),
-                    ' ', mbtbEl('span', { style: `color:${mbtbMatchColor(other.pct)}` }, `${other.pct} % match`));
+                    ' ', mbtbEl('span', { style: `color:${mbtbMatchColor(other.pct)}` }, `${other.pct} % match`),
+                    // A length that is off is the reason, even when the audio agrees.
+                    ...(other.long ? [' · ', mbtbEl('span', { style: `color:${mbtbMatchColor(60)}` }, other.long)] : []));
                 box.append(line);
                 ticks.push({ tick, line, item, ...other });
             }
@@ -30524,7 +30527,7 @@ const mbtbTicks = (() => {
                 if (track === item.track) continue;
                 const match = mbtbSameAudio(item.print, await mbtbPrints.trackInfo(track));
                 if (match?.same) item.right.push(track);
-                else if (match) item.wrong.push({ track, pct: match.pct });
+                else if (match) item.wrong.push({ track, pct: match.pct, long: match.long });
             }
             // A new fingerprint that nothing else agrees with may be the wrong
             // file: its others are listed, not ticked.
@@ -30541,10 +30544,15 @@ const mbtbTicks = (() => {
             if (!item.known) item.lines[0] = '';
         }
         report(checked, tool, at);
+        const others = checked.flatMap(item => item.wrong.map(other => item.sure && other.pct < 50));
+        const different = others.filter(Boolean).length, partly = others.length - different;
+        const idle = !missing.length && !different && !conflicts.length && !checked.some(item => item.lines.length);
         const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length} of ${matched} already on AcoustID.`,
-            wrong ? `${wrong} other AcoustID${wrong === 1 ? ' does' : 's do'} not match your files.` : 'No others differ.',
+            different ? `${different} other AcoustID${different === 1 ? ' is' : 's are'} different audio (ticked).` : '',
+            partly ? `${partly} differ partly or in length (not ticked).` : '',
             unsure ? `Check ${unsure} unticked track${unsure === 1 ? '' : 's'}.` : '',
-            conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : ''].filter(Boolean).join(' ');
+            conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : '',
+            idle ? 'Nothing to change.' : ''].filter(Boolean).join(' ');
         say(summary, conflicts.length ? 'bad' : 'ok');
         if (conflicts.length) await relink(conflicts, media[at], tool, at, say, summary);
         // Nothing is submitted or written until the texts have been seen.
