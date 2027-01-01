@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.368
+// @version      1.0.369
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26975,6 +26975,15 @@ function mbtbTrackNote(recording, medium) {
         style: 'width:0;min-width:100%;font-size:11px;font-weight:normal;line-height:1.4;white-space:normal;overflow-wrap:anywhere' });
     box.dataset.medium = medium;
     cell.append(box);
+    const table = cell.closest('table');
+    const artist = [...table.querySelectorAll('th')].find(th => th.textContent.trim() === 'Artist');
+    if (artist) {
+        artist.style.width = '1%';
+        for (const row of table.rows) {
+            const credit = row.cells[artist.cellIndex];
+            if (credit && credit.tagName === 'TD' && credit.colSpan === 1) credit.style.whiteSpace = 'nowrap';
+        }
+    }
     return box;
 }
 // One short line saying what will happen; opening it shows the exact texts, each
@@ -26986,25 +26995,31 @@ function mbtbNotePlan(box, changes) {
     if (!details) {
         details = mbtbEl('details', { className: 'mbtb-note-plan' },
             mbtbEl('summary', { style: 'cursor:pointer;width:max-content;max-width:100%' }),
-            mbtbEl('div', { style: 'display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;margin:4px 0 6px 12px' }));
+            mbtbEl('div', { style: 'margin:4px 0 6px 12px' }));
         box.prepend(details);
     }
-    const [summary, grid] = details.children;
+    const [summary, body] = details.children;
     const { confirm, unlink } = plan;
     details.hidden = !confirm.length && !unlink.length;
     const short = track => track ? track.slice(0, 8) : 'new AcoustID';
     summary.textContent = [confirm.length ? `Confirm ${confirm.map(short).join(', ')}` : '',
         unlink.length ? `Unlink ${unlink.map(entry => short(entry.track)).join(', ')}` : ''].filter(Boolean).join(' · ');
-    grid.replaceChildren();
-    const row = (label, ...content) => grid.append(mbtbEl('div', { style: 'opacity:.65' }, label), mbtbEl('div', {}, ...content));
     // The link each note ends with, short enough not to wrap.
     const note = text => {
         const [words, url] = text.split('Script: ');
         return url ? [words, 'Script: ', mbtbEl('a', { href: url, target: '_blank', title: url }, 'ToolBox')] : [words];
     };
-    confirm.forEach((track, i) => row(i ? '' : 'Annotation', mbtbAnnotationLine(track || '(assigned when submitted)')));
-    if (confirm.length) row('Edit note', ...note(MBTB_ANNOTATION_NOTE));
-    unlink.forEach(entry => row(`Unlink ${short(entry.track)}`, ...note(mbtbUnlinkNote(entry.pct))));
+    const heading = text => mbtbEl('div', { style: 'font-style:normal;font-size:10px;letter-spacing:.06em;text-transform:uppercase;opacity:.65' }, text);
+    // The annotation stays on the recording: upright, in its own frame.
+    const annotation = confirm.length ? mbtbEl('div', { style: 'border:1px solid rgba(128,128,128,.55);border-radius:4px;padding:4px 8px' },
+        heading('Annotation'), ...confirm.map(track => mbtbEl('div', {}, mbtbAnnotationLine(track || '(assigned when submitted)')))) : null;
+    // Notes only explain the edits: italic and dimmed, outside the frame.
+    const row = (label, text) => [mbtbEl('div', { style: 'font-style:normal;opacity:.65' }, label), mbtbEl('div', { style: 'opacity:.8' }, ...note(text))];
+    const notes = mbtbEl('div', { style: 'margin-top:8px;font-style:italic' }, heading('Notes'),
+        mbtbEl('div', { style: 'display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px' },
+            ...(confirm.length ? row('Annotation edit', MBTB_ANNOTATION_NOTE) : []),
+            ...unlink.flatMap(entry => row(`Unlink ${short(entry.track)}`, mbtbUnlinkNote(entry.pct)))));
+    body.replaceChildren(...[annotation, notes].filter(Boolean));
 }
 
 // Adds AcoustIDs to the recording's annotation, through MusicBrainz's own form.
