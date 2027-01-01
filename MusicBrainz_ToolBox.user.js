@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.348
+// @version      1.0.349
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -28834,10 +28834,10 @@ const mbtbTicks = (() => {
 
     // Which recording stays, for every pair at once.
     let keepAll = 'oldest';
-    const keepButtons = [['oldest', 'Older'], ['ours', 'This release'], ['theirs', 'Other release']].map(([value, text]) =>
+    const keepButtons = [['oldest', 'Older'], ['ours', 'Left'], ['theirs', 'Right']].map(([value, text]) =>
         mbtbEl('button', { type: 'button', title: 'Set every pair to keep this one', onclick: () => {
             keepAll = value;
-            pairs.forEach(entry => { if (entry.keep && !entry.keep.disabled) entry.keep.value = value; });
+            pairs.forEach(entry => { if (entry.keep && !entry.keep.disabled) { entry.keep.value = value; point(entry); } });
         } }, text));
 
     const NOTE_KEY = 'note:merge-recordings';
@@ -28975,7 +28975,7 @@ const mbtbTicks = (() => {
     }
 
     // Recordings 8 s or more apart are never merged here.
-    const far = ({ ours, theirs }) => Math.abs(ours.length - theirs.length) >= 8000;
+    const far = ({ ours, theirs }) => Math.abs((ours.length ?? NaN) - (theirs.length ?? NaN)) >= 8000;
     const open = entry => !entry.done && !entry.queued && entry.ours.recording !== entry.theirs.recording;
 
     // The pairs to merge: all that differ, or only the ticked ones.
@@ -29011,7 +29011,8 @@ const mbtbTicks = (() => {
         const length = mbtbEl('span', { className: grade,
             title: !Number.isFinite(delta) ? 'length unknown' : `${delta.toFixed(1)} s apart${far(entry) ? ': too far to merge' : ''}` },
             mbtbClock(theirs.length));
-        const other = ['↔ ', theirs.video ? mbtbEl('span', { className: 'video', title: 'video' }) : '',
+        entry.arrow = mbtbEl('span', {}, '·');
+        const other = [entry.arrow, ' ', theirs.video ? mbtbEl('span', { className: 'video', title: 'video' }) : '',
             pendingRemote.has(theirs.recording) ? mbtbEl('span', { className: 'mp' }, title) : title,
             ' by ', mbtbEl('span', { className: sameCredit ? 'mbtb-same' : '' }, theirs.credit), ' ', length];
         if (far(entry)) {
@@ -29020,15 +29021,31 @@ const mbtbTicks = (() => {
         }
         entry.keep = mbtbEl('select', { title: 'Which recording stays' },
             mbtbEl('option', { value: 'oldest' }, 'keep older'),
-            mbtbEl('option', { value: 'ours' }, 'keep this one'),
-            mbtbEl('option', { value: 'theirs' }, 'keep the other'));
+            mbtbEl('option', { value: 'ours' }, 'keep left'),
+            mbtbEl('option', { value: 'theirs' }, 'keep right'));
         entry.keep.value = keepAll;
+        entry.keep.addEventListener('change', () => point(entry));
+        point(entry);
         entry.button = mbtbEl('button', { type: 'button', title: 'Merge only this pair; merges cannot be undone',
             onclick: () => press(entry) }, 'Merge');
         span.append(...other, entry.keep, entry.button, entry.state);
         const key = `${ours.recording}|${theirs.recording}`;
         if (merged.has(key)) showMerged(entry, merged.get(key));
         return span;
+    }
+
+    // The arrow runs from the recording that goes into the one that stays;
+    // this release is on its left.
+    async function point(entry) {
+        const { ours, theirs, keep, arrow } = entry;
+        let keepOurs = keep.value === 'ours';
+        if (keep.value === 'oldest') {
+            const [ourId, theirId] = await Promise.all([mbtbRowId(ours.recording), mbtbRowId(theirs.recording)]);
+            if (keep.value !== 'oldest') return;
+            keepOurs = ourId < theirId;
+        }
+        arrow.textContent = keepOurs ? '←' : '→';
+        arrow.title = keepOurs ? 'The other recording merges into this one' : 'This recording merges into the other one';
     }
 
     function showMerged(entry, edit) {
