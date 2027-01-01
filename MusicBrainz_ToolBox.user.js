@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.366
+// @version      1.0.367
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26972,7 +26972,7 @@ function mbtbTrackNote(recording, medium) {
     if (found) return found;
     // width:0 + min-width:100% keeps a long line from widening the column.
     const box = mbtbEl('div', { className: 'mbtb-track-note',
-        style: 'width:0;min-width:100%;font-size:11px;font-weight:normal;line-height:1.4;overflow-wrap:anywhere' });
+        style: 'width:0;min-width:100%;font-size:11px;font-weight:normal;line-height:1.4;white-space:normal;overflow-wrap:anywhere' });
     box.dataset.medium = medium;
     cell.append(box);
     return box;
