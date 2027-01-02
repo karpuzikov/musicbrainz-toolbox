@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.387
+// @version      1.0.388
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26929,13 +26929,16 @@ async function mbtbAcoustidLookup(key, print) {
 // matches all the way through and is as long. null when there is nothing to
 // compare.
 function mbtbSameAudio(print, info) {
-    if (!info.data.length || !print.prints?.length) return null;
-    const [, minutes, rest] = /(\d+):(\d\d)$/.exec(info.length) || [];
-    const length = minutes === undefined ? null : Number(minutes) * 60 + Number(rest);
-    const off = length !== null && Math.abs(length - print.duration) > 7;
-    const pct = Math.round(Math.max(0, mbtbPrints.similarity(print.prints, info.data)) * 100);
-    // 75 % or less is other audio, however evenly it is spread.
-    return { same: pct > 75 && mbtbPrints.coverage(print.prints, info.data) >= 0.9 && !off, long: off ? `${minutes}:${rest}` : '', pct };
+    if (!print.prints?.length) return null;
+    let best = null;
+    for (const one of info.prints) {
+        const [, minutes, rest] = /(\d+):(\d\d)$/.exec(one.length) || [];
+        const off = minutes !== undefined && Math.abs(Number(minutes) * 60 + Number(rest) - print.duration) > 7;
+        const pct = Math.round(Math.max(0, mbtbPrints.similarity(print.prints, one.data)) * 100);
+        const match = { same: pct > 75 && mbtbPrints.coverage(print.prints, one.data) >= 0.9 && !off, long: off ? `${minutes}:${rest}` : '', pct };
+        if (!best || (match.same === best.same ? match.pct > best.pct : match.same)) best = match;
+    }
+    return best;
 }
 
 // AcoustID's own confirmation form, filled in and sent with the user's sign-in
@@ -27856,13 +27859,16 @@ const mbtbPrints = (() => {
         const all = GM_getValue(CACHE_KEY, {});
         all[track] = { ...entry, t: Date.now() };
         const ids = Object.keys(all);
-        if (ids.length > 300) ids.sort((a, b) => all[a].t - all[b].t).slice(0, ids.length - 300).forEach(id => delete all[id]);
+        if (ids.length > 150) ids.sort((a, b) => all[a].t - all[b].t).slice(0, ids.length - 150).forEach(id => delete all[id]);
         GM_setValue(CACHE_KEY, all);
     }
     // { fingerprint, length, sources, fingerprints, data } for an AcoustID track.
     async function trackInfo(track) {
         const cached = cacheGet(track);
-        if (cached) return { ...cached, data: cached.d ? unpack(cached.d) : [] };
+        if (cached?.p) {
+            const prints = cached.p.map(([length, d]) => ({ length, data: unpack(d) }));
+            return { ...cached, prints, data: prints[0]?.data || [] };
+        }
         const html = await getText(`https://acoustid.org/track/${track}`);
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const rows = [...doc.querySelectorAll('#fingerprints > tr')].map(row => {
@@ -27870,18 +27876,22 @@ const mbtbPrints = (() => {
             return { id: row.querySelector('a[href^="/fingerprint/"]')?.getAttribute('href').split('/').pop(),
                 length: cells[cells.length - 2] || '', sources: Number(cells[cells.length - 1]?.replace(/\D/g, '')) || 0 };
         }).filter(row => row.id);
-        const best = rows.sort((a, b) => b.sources - a.sources)[0];
+        rows.sort((a, b) => b.sources - a.sources);
         const totalSources = rows.reduce((sum, row) => sum + row.sources, 0);
-        let data = [];
-        if (best) {
-            const fp = await getText(`https://acoustid.org/fingerprint/${best.id}`);
+        // One AcoustID holds several fingerprints, one per copy: a file is
+        // compared with each. `data` is the most submitted one.
+        const prints = [];
+        for (const row of rows) {
+            const fp = await getText(`https://acoustid.org/fingerprint/${row.id}`);
             const raw = new DOMParser().parseFromString(fp, 'text/html').querySelector('[data-fp]')?.getAttribute('data-fp');
+            let data = [];
             try { data = JSON.parse(raw || '[]'); } catch { data = []; }
+            if (data.length) prints.push({ length: row.length, data });
         }
-        const info = { fingerprint: best?.id || '', length: best?.length || '', sources: totalSources,
+        const info = { fingerprint: rows[0]?.id || '', length: rows[0]?.length || '', sources: totalSources,
             fingerprints: rows.length };
-        cachePut(track, { ...info, d: data.length ? pack(data) : '' });
-        return { ...info, data };
+        cachePut(track, { ...info, p: prints.map(one => [one.length, pack(one.data)]) });
+        return { ...info, prints, data: prints[0]?.data || [] };
     }
 
     const popcount = x => {
@@ -31665,11 +31675,13 @@ const mbtbTicks = (() => {
                 for (const item of rows) {
                     item.tick = null;
                     if (!item.info.data.length) continue;
-                    const score = similarity(prints, item.info.data);
-                    const whole = coverage(prints, item.info.data);
-                    const length = seconds(item.info.length);
-                    const kind = whole >= 0.9 && Math.round(score * 100) > 75 && (length === null || Math.abs(length - duration) <= 7) ? 'good'
-                        : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
+                    // The AcoustID's closest fingerprint to the file.
+                    const { score, whole, length, kind } = item.info.prints.map(one => {
+                        const score = similarity(prints, one.data), whole = coverage(prints, one.data), length = seconds(one.length);
+                        const kind = whole >= 0.9 && Math.round(score * 100) > 75 && (length === null || Math.abs(length - duration) <= 7) ? 'good'
+                            : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
+                        return { score, whole, length, kind };
+                    }).sort((a, b) => (b.kind === 'good') - (a.kind === 'good') || b.score - a.score)[0];
                     const pct = Math.round(Math.max(0, score) * 100);
                     item.score = pct;
                     const cell = item.cells[1];
