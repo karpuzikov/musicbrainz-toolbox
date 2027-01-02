@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.390
+// @version      1.0.391
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27862,10 +27862,16 @@ const mbtbPrints = (() => {
     }
     const pack = data => btoa(String.fromCharCode(...new Uint8Array(Int32Array.from(data).buffer)));
     const unpack = text => Array.from(new Int32Array(Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer));
+    // Submitting changes an AcoustID and a recording's list of them, so where
+    // they are acted on, nothing saved before that run is used.
+    let since = 0;
+    const renew = () => { since = Date.now(); };
     function cacheGet(track) {
         const entry = GM_getValue(CACHE_KEY, {})[track];
-        return entry && Date.now() - entry.t < CACHE_DAYS * 864e5 ? entry : null;
+        return entry && entry.t >= since && Date.now() - entry.t < CACHE_DAYS * 864e5 ? entry : null;
     }
+    // A fingerprint itself never changes: one already saved is not read again.
+    const saved = track => new Map((GM_getValue(CACHE_KEY, {})[track]?.p || []).filter(one => one[2]).map(([, data, id]) => [id, data]));
     function cachePut(track, entry) {
         const all = GM_getValue(CACHE_KEY, {});
         all[track] = { ...entry, t: Date.now() };
@@ -27891,17 +27897,19 @@ const mbtbPrints = (() => {
         const totalSources = rows.reduce((sum, row) => sum + row.sources, 0);
         // One AcoustID holds several fingerprints, one per copy: a file is
         // compared with each. `data` is the most submitted one.
-        const prints = [];
+        const prints = [], old = saved(track);
         for (const row of rows) {
-            const fp = await getText(`https://acoustid.org/fingerprint/${row.id}`);
-            const raw = new DOMParser().parseFromString(fp, 'text/html').querySelector('[data-fp]')?.getAttribute('data-fp');
-            let data = [];
-            try { data = JSON.parse(raw || '[]'); } catch { data = []; }
-            if (data.length) prints.push({ length: row.length, data });
+            let data = old.has(row.id) ? unpack(old.get(row.id)) : [];
+            if (!data.length) {
+                const fp = await getText(`https://acoustid.org/fingerprint/${row.id}`);
+                const raw = new DOMParser().parseFromString(fp, 'text/html').querySelector('[data-fp]')?.getAttribute('data-fp');
+                try { data = JSON.parse(raw || '[]'); } catch { data = []; }
+            }
+            if (data.length) prints.push({ length: row.length, data, id: row.id });
         }
         const info = { fingerprint: rows[0]?.id || '', length: rows[0]?.length || '', sources: totalSources,
             fingerprints: rows.length };
-        cachePut(track, { ...info, p: prints.map(one => [one.length, pack(one.data)]) });
+        cachePut(track, { ...info, p: prints.map(one => [one.length, pack(one.data), one.id]) });
         return { ...info, prints, data: prints[0]?.data || [] };
     }
 
@@ -27969,7 +27977,7 @@ const mbtbPrints = (() => {
         const result = new Map();
         const need = [];
         for (const id of ids) {
-            if (mbtbRecCache.fresh(cache[id], 'a') && cache[id].a?.length) result.set(id, cache[id].a); else need.push(id);
+            if (mbtbRecCache.fresh(cache[id], 'a') && cache[id].at >= since && cache[id].a?.length) result.set(id, cache[id].a); else need.push(id);
         }
         for (let n = 0; n < need.length; n += 50) {
             progress(`AcoustIDs ${Math.min(n + 50, need.length)}/${need.length}`);
@@ -28028,7 +28036,7 @@ const mbtbPrints = (() => {
         }
         return best;
     }
-    return { trackInfo, similarity, coverage, tracksOf, between, alike };
+    return { trackInfo, similarity, coverage, tracksOf, between, alike, renew };
 })();
 
 // ---------------------------------------------------------------------------
@@ -30905,6 +30913,7 @@ const mbtbTicks = (() => {
     // `sent` are Picard's fingerprints by track ID, in place of a folder.
     async function run(at, tool, field, sent) {
         const say = (text, kind) => tool.setStatus(text, kind);
+        mbtbPrints.renew();
         let key = GM_getValue('acoustid-api-key', '');
         if (!key) { say('Paste the application key from the page that opened, then Enter.'); key = await ask(field, 'acoustid-api-key', 'AcoustID application key', 'Free, asked once: register an application on acoustid.org/new-application and paste its API key. Enter saves it.', 'https://acoustid.org/new-application'); }
         let user = GM_getValue('acoustid-user-key', '');
@@ -31653,6 +31662,7 @@ const mbtbTicks = (() => {
     }
 
     async function run(rows, status) {
+        mbtbPrints.renew();
         const recordingInfo = mbtbWs(`recording/${page[1]}`).catch(() => null);
         let done = 0;
         status.textContent = `comparing… 0/${rows.length}`;
