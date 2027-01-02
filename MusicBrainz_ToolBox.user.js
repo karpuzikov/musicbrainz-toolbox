@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.388
+// @version      1.0.389
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26925,20 +26925,29 @@ async function mbtbAcoustidLookup(key, print) {
     }
 }
 
-// A file's fingerprint against an AcoustID's: the same audio only when it
-// matches all the way through and is as long. null when there is nothing to
-// compare.
+// A file's fingerprint against an AcoustID's, by the rules AcoustID's server
+// has for putting one under an ID: at least 75 % like one of its fingerprints,
+// at least 40 % like every one, and within 7 s of each one's length. `pct` is
+// the closest one, `why` names the rule that fails. null when there is nothing
+// to compare.
 function mbtbSameAudio(print, info) {
-    if (!print.prints?.length) return null;
-    let best = null;
+    if (!print.prints?.length || !info.prints.length) return null;
+    const time = seconds => `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
+    let best = 0, worst = 1, long = '';
     for (const one of info.prints) {
+        const score = mbtbPrints.similarity(print.prints, one.data);
+        best = Math.max(best, score);
+        worst = Math.min(worst, score);
         const [, minutes, rest] = /(\d+):(\d\d)$/.exec(one.length) || [];
-        const off = minutes !== undefined && Math.abs(Number(minutes) * 60 + Number(rest) - print.duration) > 7;
-        const pct = Math.round(Math.max(0, mbtbPrints.similarity(print.prints, one.data)) * 100);
-        const match = { same: pct > 75 && mbtbPrints.coverage(print.prints, one.data) >= 0.9 && !off, long: off ? `${minutes}:${rest}` : '', pct };
-        if (!best || (match.same === best.same ? match.pct > best.pct : match.same)) best = match;
+        if (minutes !== undefined && Math.abs(Number(minutes) * 60 + Number(rest) - Math.round(print.duration)) > 7) {
+            long = `${minutes}:${rest}`;
+        }
     }
-    return best;
+    const pct = Math.floor(best * 100);
+    const low = worst < 0.4 ? Math.floor(worst * 100) : null;
+    const why = best < 0.75 ? `${pct} % alike` : low !== null ? `${low} % alike with one of its copies`
+        : long ? `one of its copies is ${long} long, this audio ${time(print.duration)}` : '';
+    return { same: !why, pct, low, long, why };
 }
 
 // AcoustID's own confirmation form, filled in and sent with the user's sign-in
@@ -26982,7 +26991,7 @@ async function mbtbNotConfirmedAudio(recording, print) {
 
 const mbtbAnnotationLine = track => `AcoustID ${track} manually confirmed as correct for this recording (matches an editor's own copy).`;
 const MBTB_ANNOTATION_NOTE = 'Record the confirmed AcoustID. Script: https://github.com/karpuzikov/musicbrainz-toolbox';
-const mbtbUnlinkNote = pct => `Does not match the audio of this recording (${pct} % alike). Script: https://github.com/karpuzikov/musicbrainz-toolbox`;
+const mbtbUnlinkNote = why => `Does not match the audio of this recording (${typeof why === 'number' ? `${why} % alike` : why}). Script: https://github.com/karpuzikov/musicbrainz-toolbox`;
 const MBTB_RELINK_NOTE = 'Relinked tracks whose audio does not match the AcoustID confirmed for their recording';
 // What is about to be written for a track, under its title. Null when the row
 // is not on the page (collapsed medium).
@@ -27010,7 +27019,7 @@ function mbtbTrackNote(recording, medium, track) {
     return box;
 }
 // How alike an AcoustID is to the audio: green the same, yellow close, orange
-// (under 75 %, ticked for unlinking) other audio. Lighter shades on a dark page.
+// (under 75 %) other audio. Lighter shades on a dark page.
 function mbtbMatchColor(pct) {
     const [r = 255, g = 255, b = 255] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) || [];
     const dark = r * .299 + g * .587 + b * .114 < 128;
@@ -27122,7 +27131,8 @@ async function mbtbStrayLinks(print, title, recording, ids, results) {
     return strays;
 }
 
-const MBTB_UNCONFIRM_NOTE = 'Remove a wrongly confirmed AcoustID: its audio is 75 % or less like this recording. ' +
+const MBTB_UNCONFIRM_NOTE = 'Remove a wrongly confirmed AcoustID: its audio is not this recording by AcoustID\'s rules ' +
+    '(75 % like one copy, 40 % like every copy, length within 7 s). ' +
     'Script: https://github.com/karpuzikov/musicbrainz-toolbox';
 const mbtbUnconfirm = (recording, tracks) => mbtbEditAnnotation(`recording/${recording}`, old => {
     const kept = old.split('\n').filter(line => !tracks.some(track => line.includes(`${track} manually confirmed`)));
@@ -27899,20 +27909,35 @@ const mbtbPrints = (() => {
         x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
         return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
     };
-    // acoustid.org's score: 1 - 2 × bit error rate at the best offset (≥ half overlap).
+    // AcoustID's own score (acoustid_compare2 in its pg_acoustid): the offset
+    // most items' top 14 bits agree on, the bit error rate over the overlap,
+    // scaled by how much overlaps, and marked down for repetitive audio.
     function similarity(a, b) {
         if (!a.length || !b.length) return null;
-        const minOverlap = Math.min(a.length, b.length) * 0.5;
-        let best = 0;
-        for (let offset = -FRAMES_MAX_OFFSET; offset <= FRAMES_MAX_OFFSET; offset++) {
-            const start = Math.max(0, offset), end = Math.min(a.length, b.length + offset);
-            const n = end - start;
-            if (n <= 0 || n < minOverlap) continue;
-            let errors = 0;
-            for (let i = start; i < end; i++) errors += popcount(a[i] ^ b[i - offset]);
-            best = Math.max(best, 1 - 2 * errors / (32 * n));
+        const key = x => x >>> 18;
+        const inA = new Uint16Array(16384), inB = new Uint16Array(16384);
+        a.forEach((x, i) => { inA[key(x)] = i; });
+        b.forEach((x, i) => { inB[key(x)] = i; });
+        const counts = new Map();
+        let votes = 0, offset = 0;
+        for (let k = 0; k < 16383; k++) {
+            const shift = inA[k] - inB[k];
+            if (!inA[k] || !inB[k] || Math.abs(shift) > FRAMES_MAX_OFFSET) continue;
+            const count = (counts.get(shift) || 0) + 1;
+            counts.set(shift, count);
+            if (count > votes) { votes = count; offset = shift; }
         }
-        return best;
+        const x = a.slice(Math.max(0, offset)), y = b.slice(Math.max(0, -offset));
+        const size = Math.floor(Math.min(x.length, y.length) / 2) * 2;
+        const least = Math.min(a.length, b.length) & ~1;
+        if (!size || !least) return 0;
+        const uniqueX = new Set(x.map(key)).size, uniqueY = new Set(y.map(key)).size;
+        if (votes < Math.max(uniqueX, uniqueY) * 0.02) return 0;
+        let errors = 0;
+        for (let i = 0; i < size; i++) errors += popcount(x[i] ^ y[i]);
+        const score = Math.max(0, size / least * (1 - 2 * errors / (32 * size)));
+        const diversity = Math.min(1, (uniqueX + 10) / x.length + 0.5, (uniqueY + 10) / y.length + 0.5);
+        return diversity < 1 ? score ** (8 - 7 * diversity) : score;
     }
     // The share of ~10 s stretches that match at the best offset: another edit,
     // remix or live take of a song matches only in places.
@@ -30467,7 +30492,7 @@ const mbtbTicks = (() => {
     // One per new recording, for the page: tracks with the same audio share it,
     // on every medium.
     const newOnes = [];
-    const sameFile = (a, b) => Math.abs(a.duration - b.duration) <= 7 && mbtbPrints.coverage(a.prints, b.prints) >= 0.9;
+    const sameFile = (a, b) => Math.abs(a.duration - b.duration) <= 7 && mbtbPrints.similarity(a.prints, b.prints) >= 0.75;
     // A standalone recording through the site's own form: it exists at once,
     // without waiting for a release edit to pass. Returns its MBID.
     async function createRecording(source, print) {
@@ -30655,9 +30680,8 @@ const mbtbTicks = (() => {
             box.dataset.medium = at;
             for (const other of item.all) {
                 const listed = item.wrong.find(entry => entry.track === other.track), wrong = Boolean(listed);
-                // Every one under 75 % is ticked; a closer one may be the same
-                // song from another copy.
-                const tick = mbtbEl('input', { type: 'checkbox', checked: wrong && (other.pct < 75 || listed.bad), style: 'margin:0 4px 0 0;vertical-align:middle' });
+                // Every one the file would not be put under is ticked.
+                const tick = mbtbEl('input', { type: 'checkbox', checked: wrong, style: 'margin:0 4px 0 0;vertical-align:middle' });
                 tick.setAttribute('aria-label', `Unlink ${other.track}`);
                 // Nothing to unlink: the box only keeps the lines level.
                 if (!wrong) { tick.disabled = true; tick.style.visibility = 'hidden'; }
@@ -30665,10 +30689,12 @@ const mbtbTicks = (() => {
                     mbtbEl('a', { href: `https://acoustid.org/track/${other.track}`, target: '_blank', title: other.track }, other.track.slice(0, 8)),
                     ' ', other.pct === null ? 'no fingerprint'
                         : mbtbEl('span', { style: `color:${mbtbMatchColor(other.pct)}` }, `${other.pct} % match`),
-                    // A length that is off is the reason, even when the audio agrees.
+                    // A rule the closest copy passes but the ID as a whole fails.
+                    ...(other.low !== null && other.low !== undefined && other.pct >= 75
+                        ? [' · ', mbtbEl('span', { style: `color:${mbtbMatchColor(0)}` }, `${other.low} % other copy`)] : []),
                     ...(other.long ? [' · ', mbtbEl('span', { style: `color:${mbtbMatchColor(75)}` }, other.long)] : []));
                 box.append(line);
-                if (wrong) ticks.push({ tick, line, item, ...other, bad: listed.bad });
+                if (wrong) ticks.push({ tick, line, item, ...other, bad: listed.bad, note: mbtbUnlinkNote(other.why) });
             }
             (row.querySelector('td.mbtb-acoustid') || row.querySelector('td:nth-child(2)')).append(box);
         }
@@ -30791,7 +30817,7 @@ const mbtbTicks = (() => {
         const linked = await mbtbPrints.tracksOf([...checked, ...conflicts].map(item => item.recording), say);
         const compared = async (print, track) => {
             const match = mbtbSameAudio(print, await mbtbPrints.trackInfo(track));
-            return { track, same: match?.same, pct: match ? match.pct : null, long: match?.long || '' };
+            return { track, same: match?.same, pct: match ? match.pct : null, low: match?.low ?? null, long: match?.long || '', why: match?.why || '' };
         };
         let wrong = 0;
         for (const [n, item] of checked.entries()) {
@@ -30805,12 +30831,12 @@ const mbtbTicks = (() => {
             wrong += item.wrong.length;
             say(`Reading annotations ${n + 1}/${checked.length}`);
             const annotation = (await mbtbWs(`recording/${item.recording}?inc=annotation`)).annotation || '';
-            // A confirmed AcoustID is never offered for unlinking, unless it is 75 %
-            // or less while another confirmed one is this audio: it cannot be both.
+            // A confirmed AcoustID is never offered for unlinking, unless it is not
+            // this audio while another confirmed one is: it cannot be both.
             const confirmed = other => annotation.includes(`${other.track} manually confirmed`);
-            const proven = item.all.some(other => confirmed(other) && other.pct > 75);
+            const proven = item.all.some(other => confirmed(other) && other.same);
             wrong -= item.wrong.length;
-            for (const other of item.wrong) other.bad = proven && confirmed(other) && other.pct <= 75;
+            for (const other of item.wrong) other.bad = proven && confirmed(other);
             item.wrong = item.wrong.filter(other => !confirmed(other) || other.bad);
             wrong += item.wrong.length;
             item.lines = [item.track, ...item.right].filter(track => !track || !annotation.includes(`${track} manually confirmed`));
@@ -30830,15 +30856,13 @@ const mbtbTicks = (() => {
             for (const track of linked.get(conflict.recording) || []) conflict.all.push(await compared(conflict.print, track));
         }
         report([...checked, ...conflicts], tool, at);
-        const others = checked.flatMap(item => item.wrong.map(other => other.pct < 75 || other.bad));
-        const different = others.filter(Boolean).length, partly = others.length - different;
+        const different = checked.reduce((sum, item) => sum + item.wrong.length, 0);
         const strays = checked.reduce((sum, item) => sum + item.strays.length, 0);
         const idle = !missing.length && !different && !strays && !conflicts.length && !checked.some(item => item.lines.length);
         const short = checked.filter(item => item.short).map(item => item.n + 1);
         const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length - short.length} of ${matched} already on AcoustID.`,
             short.length ? `Too short for AcoustID: track ${short.join(', ')}.` : '',
             different ? `${different} other AcoustID${different === 1 ? ' is' : 's are'} different audio (ticked).` : '',
-            partly ? `${partly} differ partly or in length (not ticked).` : '',
             strays ? `${strays} wrong link${strays === 1 ? '' : 's'} on other recordings.` : '',
             conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : '',
             idle ? 'Nothing to change.' : ''].filter(Boolean).join(' ');
@@ -31630,7 +31654,7 @@ const mbtbTicks = (() => {
             for (const [n, item] of wrong.entries()) {
                 status.textContent = `unlinking ${n + 1}/${wrong.length}…`;
                 const href = item.row.querySelector('td.actions a')?.href;
-                const problem = href ? await mbtbUnlinkAcoustid(href, item.score) : 'no unlink link';
+                const problem = href ? await mbtbUnlinkAcoustid(href, item.score, item.why ? mbtbUnlinkNote(item.why) : undefined) : 'no unlink link';
                 if (problem === 'login') {
                     return failed(mbtbEl('a', { href: item.row.querySelector('td.actions a').href, target: '_blank' }, 'Sign in at AcoustID'));
                 }
@@ -31652,7 +31676,7 @@ const mbtbTicks = (() => {
                 item.note?.remove();
                 item.note = null;
                 if (apply.hidden) continue;
-                const plan = item.tick?.checked ? { unlink: [{ track: item.track, pct: item.score, bad: item.bad }] }
+                const plan = item.tick?.checked ? { unlink: [{ track: item.track, pct: item.score, bad: item.bad, note: item.why && mbtbUnlinkNote(item.why) }] }
                     : confirmed.includes(item) && !annotated.includes(`${item.track} manually confirmed`)
                         ? { confirm: [item.track] } : null;
                 if (!plan) continue;
@@ -31675,27 +31699,26 @@ const mbtbTicks = (() => {
                 for (const item of rows) {
                     item.tick = null;
                     if (!item.info.data.length) continue;
-                    // The AcoustID's closest fingerprint to the file.
-                    const { score, whole, length, kind } = item.info.prints.map(one => {
-                        const score = similarity(prints, one.data), whole = coverage(prints, one.data), length = seconds(one.length);
-                        const kind = whole >= 0.9 && Math.round(score * 100) > 75 && (length === null || Math.abs(length - duration) <= 7) ? 'good'
-                            : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
-                        return { score, whole, length, kind };
-                    }).sort((a, b) => (b.kind === 'good') - (a.kind === 'good') || b.score - a.score)[0];
-                    const pct = Math.round(Math.max(0, score) * 100);
+                    const match = mbtbSameAudio({ prints, duration }, item.info);
+                    // The closest copy, for how much of the file it matches.
+                    const { score, whole } = item.info.prints.map(one => ({ score: similarity(prints, one.data), whole: coverage(prints, one.data) }))
+                        .sort((a, b) => b.score - a.score)[0];
+                    const kind = match.same ? 'good' : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
+                    const pct = match.pct;
                     item.score = pct;
+                    item.why = match.why;
                     const cell = item.cells[1];
-                    const audio = whole >= 0.9 ? 'good' : score >= DOUBT || whole >= 0.2 ? 'doubt' : 'bad';
+                    const audio = pct >= 75 && match.low === null ? 'good' : kind;
                     cell.className = `mbtb-acid-col mbtb-acid-match mbtb-acid-${audio}`;
-                    flag(item, !item.unlinked && audio !== 'good', !item.unlinked && length !== null && Math.abs(length - duration) > 7);
+                    flag(item, !item.unlinked && audio !== 'good', !item.unlinked && Boolean(match.long));
                     cell.title = `Similarity to your file; ${Math.round(whole * 100)} % of it matches.`;
                     cell.replaceChildren(mbtbEl('span', { className: 'mbtb-acid-bar' }, mbtbEl('span', { style: `width:${pct}%` })), `${pct} %`,
-                        kind === 'doubt' ? ' other version' : '');
+                        match.low !== null && pct >= 75 ? ` · ${match.low} % other copy` : '');
                     if (item.unlinked) continue;
                     item.row.classList.remove('mbtb-acid-good', 'mbtb-acid-doubt', 'mbtb-acid-bad');
                     item.row.classList.add(`mbtb-acid-${kind}`);
                     if (kind === 'good') confirmed.push(item);
-                    item.tick = mbtbEl('input', { type: 'checkbox', checked: kind !== 'good' && pct < 75, title: 'Unlink this AcoustID',
+                    item.tick = mbtbEl('input', { type: 'checkbox', checked: kind !== 'good', title: 'Unlink this AcoustID',
                         style: 'margin:0 0 0 8px;vertical-align:middle', onchange: () => { delete apply.dataset.armed; apply.textContent = label(); show(); } });
                     item.tick.setAttribute('aria-label', `Unlink ${item.track}`);
                     cell.append(item.tick);
@@ -31718,7 +31741,7 @@ const mbtbTicks = (() => {
                 }
                 const proven = known.some(item => confirmed.includes(item));
                 for (const item of known) {
-                    item.bad = proven && !confirmed.includes(item) && item.score <= 75;
+                    item.bad = proven && !confirmed.includes(item);
                     if (item.tick) item.tick.checked = item.bad;
                 }
                 apply.textContent = label();
