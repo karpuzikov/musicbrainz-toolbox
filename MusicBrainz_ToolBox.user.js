@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.389
+// @version      1.0.390
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -15,6 +15,7 @@
 // @match        https://tidal.com/album/*
 // @match        https://www.setlist.fm/setlist/*
 // @match        https://magicisrc.kepstin.ca/*
+// @match        https://acoustid.org/track/*
 // @match        https://www.beatport.com/*
 // @match        *://www.bptoptracker.com/*
 // @match        *://bptoptracker.com/*
@@ -514,10 +515,10 @@ async function mbtbAnswer(url, options = {}) {
     }
 }
 // The open edits of an entity ("recording/<gid>").
-async function mbtbOpenEdits(entity) {
+async function mbtbOpenEdits(entity, get = mbtbAnswer) {
     const path = `/${entity}/open_edits`, edits = [];
     for (let page = 1, last = 1; page <= last; page++) {
-        const response = await mbtbAnswer(`${path}?page=${page}`);
+        const response = await get(`${path}?page=${page}`);
         if (!response.ok) break;
         const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
         for (const link of doc.querySelectorAll('a[href*="page="]')) {
@@ -29730,6 +29731,127 @@ const mbtbTicks = (() => {
                 listTool.item.querySelector('a')?.click();
             }
         });
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Merge recordings from an AcoustID's page (after loujine's "merge recordings
+// from acoustID page", written for the site's former layout): a tick on each
+// linked recording and one "Merge" button, which queues the ticked ones and
+// opens MusicBrainz's merge page. Refused: lengths more than 7 s apart, video
+// with audio, DJ-mix recordings, and a merge that is already pending.
+(() => {
+    if (location.hostname !== 'acoustid.org' || !/^\/track\/[0-9a-f-]{36}\/?$/i.test(location.pathname)) return;
+    const MB = 'https://musicbrainz.org';
+    const GID = /\/recording\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i;
+    const table = [...document.querySelectorAll('main table.data')].find(t => t.querySelector('a[href*="musicbrainz.org/recording/"]'));
+    const head = table?.closest('section')?.querySelector('.section-head') || table?.previousElementSibling;
+    if (!table || !head) return;
+    // MusicBrainz with the user's sign-in, asked every second until it answers.
+    const get = path => new Promise(resolve => {
+        const attempt = () => GM_xmlhttpRequest({ method: 'GET', url: MB + path, timeout: 30000,
+            onload: r => (r.status === 429 || r.status >= 500 ? setTimeout(attempt, 1000) : resolve({ ok: r.status < 400,
+                status: r.status, text: async () => r.responseText, json: async () => JSON.parse(r.responseText) })),
+            onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+        attempt();
+    });
+    // A disabled link is not this audio: it gets no tick.
+    const rows = [...table.tBodies[0].rows].map(row => ({ row, gid: row.querySelector('a[href*="/recording/"]')?.href.match(GID)?.[1],
+        disabled: row.querySelector('input[name="state"]')?.value === '0' })).filter(entry => entry.gid);
+    const usable = rows.filter(entry => !entry.disabled);
+    if (usable.length < 2) return;
+    const lengthAt = [...table.tHead.rows[0].cells].findIndex(cell => cell.textContent.trim() === 'Length');
+
+    const facts = async entry => {
+        const data = await (await get(`/ws/2/recording/${entry.gid}?fmt=json`)).json();
+        let mix = /dj.?mix/i.test(data.disambiguation || '');
+        for (let offset = 0, total = 1; !mix && offset < total; offset += 100) {
+            const page = await (await get(`/ws/2/release?recording=${entry.gid}&inc=release-groups&limit=100&offset=${offset}&fmt=json`)).json();
+            total = page['release-count'] || 0;
+            mix = (page.releases || []).some(release => (release['release-group']?.['secondary-types'] || []).includes('DJ-mix'));
+        }
+        return { title: data.title, video: Boolean(data.video), length: data.length ? data.length / 1000 : null, mix };
+    };
+    const known = (entry, key, load) => entry[key] || (entry[key] = load(entry));
+    const merges = async entry => (await mbtbOpenEdits(`recording/${entry.gid}`, get)).filter(edit => /merge-recordings/.test(edit.kind))
+        .map(edit => ({ id: edit.id, gids: edit.links.map(href => href.match(GID)?.[1]).filter(Boolean) }));
+
+    const button = mbtbEl('button', { type: 'button', className: 'btn small', style: 'display:none' }, 'Merge');
+    const status = mbtbEl('span', { className: 'meta', role: 'status' });
+    head.append(' ', button, ' ', status);
+    const all = mbtbEl('input', { type: 'checkbox' });
+    all.setAttribute('aria-label', 'Tick all recordings');
+    table.tHead.rows[0].prepend(mbtbEl('th', { className: 'shrink' }, all));
+    for (const entry of rows) {
+        entry.length = entry.row.cells[lengthAt];
+        const cell = mbtbEl('td', { className: 'shrink' });
+        if (!entry.disabled) {
+            entry.tick = mbtbEl('input', { type: 'checkbox' });
+            entry.tick.setAttribute('aria-label', `Merge ${entry.gid}`);
+            cell.append(entry.tick);
+        }
+        entry.row.prepend(cell);
+    }
+    const flag = (cell, on) => {
+        cell.style.boxShadow = on ? 'inset 3px 0 0 #d4ac0d' : '';
+        cell.style.color = on ? '#7d5f00' : '';
+    };
+    let turn = 0;
+    async function check() {
+        const mine = ++turn;
+        const chosen = usable.filter(entry => entry.tick.checked);
+        all.checked = chosen.length === usable.length;
+        rows.forEach(entry => flag(entry.length, false));
+        usable.forEach(entry => flag(entry.row.cells[1], false));
+        button.style.display = 'none';
+        status.textContent = chosen.length < 2 ? '' : 'Checking…';
+        if (chosen.length < 2) return;
+        const data = await Promise.all(chosen.map(entry => known(entry, 'facts', facts)));
+        const pending = await Promise.all(chosen.map(entry => known(entry, 'merges', merges)));
+        if (mine !== turn) return;
+        const done = pending[0].find(edit => chosen.every(entry => edit.gids.includes(entry.gid)));
+        const lengths = data.map(one => one.length).filter(Boolean);
+        const gap = lengths.length ? Math.max(...lengths) - Math.min(...lengths) : 0;
+        const mixes = chosen.filter((entry, i) => data[i].mix);
+        if (done) status.textContent = `Already pending: edit #${done.id}`;
+        else if (gap > 7) {
+            // The odd one out is the one farthest from the middle length.
+            const sorted = [...lengths].sort((a, b) => a - b);
+            const middle = (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
+            const far = Math.max(...lengths.map(length => Math.abs(length - middle)));
+            chosen.forEach((entry, i) => flag(entry.length, data[i].length && Math.abs(data[i].length - middle) === far));
+            status.textContent = `Lengths differ by ${Math.round(gap)} s`;
+        } else if (data.some(one => one.video) && !data.every(one => one.video)) status.textContent = 'Video and audio ticked';
+        else if (mixes.length) {
+            mixes.forEach(entry => flag(entry.row.cells[1], true));
+            status.textContent = 'DJ-mix recordings are not merged';
+        } else {
+            status.textContent = '';
+            button.style.display = '';
+        }
+    }
+    all.addEventListener('change', () => { usable.forEach(entry => { entry.tick.checked = all.checked; }); check(); });
+    usable.forEach(entry => entry.tick.addEventListener('change', check));
+    button.addEventListener('click', async () => {
+        const chosen = usable.filter(entry => entry.tick.checked);
+        button.disabled = true;
+        status.textContent = 'Opening…';
+        // The merge queue takes database IDs. It is emptied first, so groups
+        // never pile up into one merge.
+        const ids = [];
+        for (const entry of chosen) ids.push((await (await get(`/ws/js/entity/${entry.gid}`)).json()).id);
+        const unique = [...new Set(ids)];
+        button.disabled = false;
+        status.textContent = '';
+        if (unique.length < 2) { status.textContent = 'Already merged: one recording'; return; }
+        await get('/recording/merge?submit=cancel');
+        GM_openInTab(`${MB}/recording/merge_queue?${unique.map(id => `add-to-merge=${id}`).join('&')}&returnto=%2Frecording%2Fmerge`,
+            { active: true, insert: true, setParent: true });
+    });
+    // Merges already pending are named under their recordings.
+    for (const entry of usable) {
+        known(entry, 'merges', merges).then(edits => edits.forEach(edit => entry.row.cells[1].append(mbtbEl('div', { className: 'small' },
+            'Pending merge: ', mbtbEl('a', { href: `${MB}/edit/${edit.id}`, target: '_blank' }, `edit #${edit.id}`)))));
     }
 })();
 
