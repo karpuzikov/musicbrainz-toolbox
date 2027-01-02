@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.386
+// @version      1.0.387
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26940,7 +26940,7 @@ function mbtbSameAudio(print, info) {
 
 // AcoustID's own confirmation form, filled in and sent with the user's sign-in
 // there. Returns '' when done, else what stands in the way ('login').
-async function mbtbUnlinkAcoustid(href, pct) {
+async function mbtbUnlinkAcoustid(href, pct, note = mbtbUnlinkNote(pct)) {
     const ask = (method, url, data) => new Promise(resolve => {
         const attempt = () => GM_xmlhttpRequest({ method, url, data, timeout: 30000,
             headers: data ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
@@ -26955,7 +26955,7 @@ async function mbtbUnlinkAcoustid(href, pct) {
     const form = new DOMParser().parseFromString(page.responseText, 'text/html').querySelector('form[action*="toggle-track-mbid"]');
     if (!form) return 'login';
     const body = new URLSearchParams([...form.querySelectorAll('input[name]')].map(field => [field.name, field.value]));
-    body.set('note', mbtbUnlinkNote(pct));
+    body.set('note', note);
     const sent = await ask('POST', 'https://acoustid.org/edit/toggle-track-mbid', body.toString());
     return path(sent).startsWith('/track/') ? '' : `AcoustID did not unlink (${sent.status})`;
 }
@@ -27053,7 +27053,7 @@ function mbtbNotePlan(box, changes) {
     const notes = mbtbEl('div', { style: 'margin-top:8px;font-style:italic' }, heading('Notes'),
         mbtbEl('div', { style: 'display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px' },
             ...(confirm.length ? row('Annotation edit', MBTB_ANNOTATION_NOTE) : []),
-            ...unlink.flatMap(entry => [...row(`Unlink ${short(entry.track)}`, mbtbUnlinkNote(entry.pct)),
+            ...unlink.flatMap(entry => [...row(`Unlink ${short(entry.track)}`, entry.note || mbtbUnlinkNote(entry.pct)),
                 ...(entry.bad ? row('Annotation edit', MBTB_UNCONFIRM_NOTE) : [])])));
     body.replaceChildren(...[annotation, notes].filter(Boolean));
 }
@@ -27086,6 +27086,38 @@ const mbtbAnnotate = (entity, entries, changelog) =>
 // AcoustID silently discards a fingerprint with fewer than 80 unique values (audio
 // under about 13 s): its submission stays "pending" for ever, so none is sent.
 const mbtbTooShort = print => new Set(print.prints).size < 80;
+
+// The other recordings an AcoustID of this file is linked to that are not this
+// song: the length is more than 7 s off the file's, or the title is another one
+// and none of the recording's other AcoustIDs is this audio.
+async function mbtbStrayLinks(print, title, recording, ids, results) {
+    const plain = text => (text || '').toLowerCase().replace(/[([].*?[)\]]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+    const time = seconds => `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
+    const strays = [];
+    for (const result of results.filter(entry => ids.includes(entry.id))) {
+        for (const { id } of result.recordings || []) {
+            if (id === recording) continue;
+            const other = await mbtbWs(`recording/${id}?inc=annotation`).catch(() => null);
+            if (!other?.id || other.id === recording) continue;
+            const linked = ((await mbtbPrints.tracksOf([id], () => {})).get(id) || []).filter(track => track !== result.id);
+            let same = false;
+            for (const track of linked) {
+                if (mbtbSameAudio(print, await mbtbPrints.trackInfo(track))?.same) { same = true; break; }
+            }
+            if (same) continue;
+            const a = plain(title), b = plain(other.title);
+            const off = other.length && Math.abs(other.length / 1000 - print.duration) > 7;
+            const renamed = linked.length && a && b && !a.includes(b) && !b.includes(a);
+            if (!off && !renamed) continue;
+            strays.push({ track: result.id, from: id, title: other.title, left: linked,
+                length: other.length ? time(other.length / 1000) : '',
+                confirmed: (other.annotation || '').includes(`${result.id} manually confirmed`),
+                note: `Linked to a different recording: ${off ? `it is ${time(other.length / 1000)} long, this audio ${time(print.duration)}`
+                    : `“${other.title}” is another song`}. Script: https://github.com/karpuzikov/musicbrainz-toolbox` });
+        }
+    }
+    return strays;
+}
 
 const MBTB_UNCONFIRM_NOTE = 'Remove a wrongly confirmed AcoustID: its audio is 75 % or less like this recording. ' +
     'Script: https://github.com/karpuzikov/musicbrainz-toolbox';
@@ -30507,17 +30539,20 @@ const mbtbTicks = (() => {
                 if (!group) newOnes.push(group = { print, source, gid: '', sent: false });
             }
             const title = source.title;
+            // The AcoustIDs of this audio on the wrong recording move with it.
+            const moved = conflict.all.filter(other => other.same).map(other => other.track);
             const tick = mbtbEl('input', { type: 'checkbox', checked: true, style: 'margin:0 4px 0 0;vertical-align:middle' });
             tick.setAttribute('aria-label', `Relink ${title}`);
             const link = (id, text) => mbtbEl('a', { href: `/recording/${id}`, target: '_blank' }, text);
             const to = mbtbEl('span', {}, target
                 ? link(target.id, `${target.title}${target.disambiguation ? ` (${target.disambiguation})` : ''}`)
                 : group.gid ? link(group.gid, 'the new recording') : 'a new recording');
-            entries.push({ tick, group, to, link, fix: { medium: medium.position, track: source.id, from: recording, to: target?.id || null,
+            entries.push({ tick, group, to, link, moved, print, fix: { medium: medium.position, track: source.id, from: recording, to: target?.id || null,
                 label: `${medium.position}.${source.position} “${title}”`, why: 'audio' } });
             const note_ = mbtbTrackNote(recording, at, source.id);
             (note_ || tool.item).append(mbtbEl('div', {},
                 mbtbEl('label', {}, tick, 'Relink to ', to),
+                moved.length ? mbtbEl('div', { style: 'margin-left:18px' }, `Move ${moved.map(id => id.slice(0, 8)).join(', ')} there`) : '',
                 mbtbEl('details', {},
                     mbtbEl('summary', { style: 'cursor:pointer;width:max-content;max-width:100%' }, `Wrong recording: ${parseInt(conflict.other, 10)} % match`),
                     mbtbEl('div', { style: 'margin:4px 0 6px 12px' }, mbtbEl('span', { style: 'opacity:.65' }, 'Edit note '), MBTB_RELINK_NOTE))));
@@ -30543,6 +30578,7 @@ const mbtbTicks = (() => {
                             const answer = await send({ client: key, user, format: 'json', 'duration.0': item.duration,
                                 'fingerprint.0': item.fingerprint, 'mbid.0': item.recording });
                             await mbtbSubmittedTracks(key, answer, [item]);
+                            group.track = item.track;
                         }
                         group.sent = true;
                         created++;
@@ -30557,6 +30593,36 @@ const mbtbTicks = (() => {
             }
             // A track waiting for its recording is never relinked to a blank one.
             const ready = on('relink') ? wanted.filter(entry => !missing(entry)) : [];
+            // Each moved AcoustID is added to the new recording and noted there
+            // before it leaves the wrong one.
+            for (const entry of problem ? [] : ready.filter(item => item.moved.length)) {
+                const to = entry.group ? entry.group.gid : entry.fix.to;
+                try {
+                    tool.apply.say(`Moving the AcoustID of ${entry.fix.label}…`);
+                    let track = entry.group?.track;
+                    if (!track && !mbtbTooShort(entry.print)) {
+                        const item = { recording: to };
+                        const answer = await send({ client: key, user, format: 'json', 'duration.0': entry.print.duration,
+                            'fingerprint.0': entry.print.fingerprint, 'mbid.0': to });
+                        await mbtbSubmittedTracks(key, answer, [item]);
+                        track = item.track;
+                    }
+                    if (track) problem = await mbtbNoteAcoustids(to, [track]);
+                    for (const id of problem ? [] : entry.moved) {
+                        const href = `https://acoustid.org/edit/toggle-track-mbid?track_gid=${id}&mbid=${entry.fix.from}&state=1`;
+                        const failed = await mbtbUnlinkAcoustid(href, 0, `Moved to the recording this audio belongs to: ${location.origin}/recording/${to}. Script: https://github.com/karpuzikov/musicbrainz-toolbox`);
+                        if (failed) {
+                            problem = failed === 'login' ? mbtbEl('a', { href, target: '_blank' }, 'Sign in at AcoustID') : failed;
+                            break;
+                        }
+                    }
+                } catch (error) {
+                    problem = error.message;
+                }
+                if (problem) return { done: created ? `${created} recording${created === 1 ? '' : 's'} created` : '', problem };
+                mbtbRecCache.put({ [entry.fix.from]: (await mbtbPrints.tracksOf([entry.fix.from], () => {})).get(entry.fix.from).filter(id => !entry.moved.includes(id)) }, 'a');
+                entry.moved = [];
+            }
             for (const entry of ready) entry.tick.disabled = true;
             return { done: created ? `${created} recording${created === 1 ? '' : 's'} created` : '', problem,
                 fixes: ready.map(entry => entry.group ? { ...entry.fix, to: entry.group.gid } : entry.fix) };
@@ -30596,14 +30662,29 @@ const mbtbTicks = (() => {
             }
             (row.querySelector('td.mbtb-acoustid') || row.querySelector('td:nth-child(2)')).append(box);
         }
+        // The same AcoustID on another song's recording, named under the track.
+        for (const item of items) {
+            for (const stray of item.strays || []) {
+                const note_ = mbtbTrackNote(item.recording, at, item.source?.id);
+                if (!note_) continue;
+                // One confirmed for that recording by hand stays unless ticked.
+                const tick = mbtbEl('input', { type: 'checkbox', checked: !stray.confirmed, style: 'margin:0 4px 0 0;vertical-align:middle' });
+                tick.setAttribute('aria-label', `Unlink ${stray.track} from ${stray.title}`);
+                const line = mbtbEl('label', { style: 'display:block' }, tick, `Unlink ${stray.track.slice(0, 8)} from `,
+                    mbtbEl('a', { href: `/recording/${stray.from}`, target: '_blank' }, stray.title),
+                    stray.length ? ` (${stray.length})` : '');
+                note_.append(mbtbEl('div', { className: 'mbtb-acid-report', 'data-medium': at }, line));
+                ticks.push({ tick, line, item, ...stray });
+            }
+        }
         if (!ticks.length) return;
         const chosen = () => ticks.filter(entry => entry.tick.checked && !entry.tick.disabled);
         tool.apply.add('unlink', () => ({ unlink: chosen().length }), async () => {
             const wanted = chosen();
             for (const [n, entry] of wanted.entries()) {
-                const href = `https://acoustid.org/edit/toggle-track-mbid?track_gid=${entry.track}&mbid=${entry.item.recording}&state=1`;
+                const href = `https://acoustid.org/edit/toggle-track-mbid?track_gid=${entry.track}&mbid=${entry.from || entry.item.recording}&state=1`;
                 tool.apply.say(`Unlinking ${n + 1}/${wanted.length}…`);
-                const problem = await mbtbUnlinkAcoustid(href, entry.pct);
+                const problem = await mbtbUnlinkAcoustid(href, entry.pct, entry.note);
                 if (problem) {
                     return { done: `${n} unlinked`, problem: problem === 'login'
                         ? mbtbEl('a', { href, target: '_blank' }, 'Sign in at AcoustID') : problem };
@@ -30613,6 +30694,10 @@ const mbtbTicks = (() => {
                 if (entry.bad) {
                     const failed = await mbtbUnconfirm(entry.item.recording, [entry.track]);
                     if (failed) return { done: `${n + 1} unlinked`, problem: failed };
+                }
+                if (entry.from) {
+                    mbtbRecCache.put({ [entry.from]: entry.left }, 'a');
+                    continue;
                 }
                 entry.item.linked = entry.item.linked.filter(track => track !== entry.track);
                 mbtbRecCache.put({ [entry.item.recording]: entry.item.linked }, 'a');
@@ -30688,7 +30773,7 @@ const mbtbTicks = (() => {
             // The AcoustID that already links this file to the recording.
             const own = results.filter(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))
                 .sort((a, b) => b.score - a.score)[0];
-            const item = { print, recording, track: own?.id, known: Boolean(own), short: !own && mbtbTooShort(print), n };
+            const item = { print, recording, source, results, track: own?.id, known: Boolean(own), short: !own && mbtbTooShort(print), n };
             checked.push(item);
             if (!own && !item.short) missing.push({ ...print, recording, item });
         }
@@ -30721,6 +30806,12 @@ const mbtbTicks = (() => {
             item.lines = [item.track, ...item.right].filter(track => !track || !annotation.includes(`${track} manually confirmed`));
             if (item.short) item.lines.shift();
             else if (!item.known) item.lines[0] = '';
+            // Every AcoustID this file confirms or will be added to; one not yet
+            // linked here is the one a submission joins.
+            const mine = item.known ? [item.track, ...item.right]
+                : item.results.filter(result => result.score >= 0.9).map(result => result.id);
+            say(`Checking other links ${n + 1}/${checked.length}`);
+            item.strays = await mbtbStrayLinks(item.print, item.source?.title, item.recording, mine, item.results);
         }
         // A track on the wrong recording shows its numbers too; nothing to tick.
         for (const conflict of conflicts) {
@@ -30731,12 +30822,14 @@ const mbtbTicks = (() => {
         report([...checked, ...conflicts], tool, at);
         const others = checked.flatMap(item => item.wrong.map(other => other.pct < 75 || other.bad));
         const different = others.filter(Boolean).length, partly = others.length - different;
-        const idle = !missing.length && !different && !conflicts.length && !checked.some(item => item.lines.length);
+        const strays = checked.reduce((sum, item) => sum + item.strays.length, 0);
+        const idle = !missing.length && !different && !strays && !conflicts.length && !checked.some(item => item.lines.length);
         const short = checked.filter(item => item.short).map(item => item.n + 1);
         const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length - short.length} of ${matched} already on AcoustID.`,
             short.length ? `Too short for AcoustID: track ${short.join(', ')}.` : '',
             different ? `${different} other AcoustID${different === 1 ? ' is' : 's are'} different audio (ticked).` : '',
             partly ? `${partly} differ partly or in length (not ticked).` : '',
+            strays ? `${strays} wrong link${strays === 1 ? '' : 's'} on other recordings.` : '',
             conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : '',
             idle ? 'Nothing to change.' : ''].filter(Boolean).join(' ');
         say(summary, conflicts.length ? 'bad' : 'ok');
