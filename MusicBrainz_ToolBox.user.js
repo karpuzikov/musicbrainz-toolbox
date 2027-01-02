@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.385
+// @version      1.0.386
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27083,6 +27083,10 @@ const mbtbAnnotate = (entity, entries, changelog) =>
     mbtbEditAnnotation(entity, old => mbtbWithLines(old, entries), changelog);
 
 // Takes back the "confirmed" lines of AcoustIDs that turned out to be other audio.
+// AcoustID silently discards a fingerprint with fewer than 80 unique values (audio
+// under about 13 s): its submission stays "pending" for ever, so none is sent.
+const mbtbTooShort = print => new Set(print.prints).size < 80;
+
 const MBTB_UNCONFIRM_NOTE = 'Remove a wrongly confirmed AcoustID: its audio is 75 % or less like this recording. ' +
     'Script: https://github.com/karpuzikov/musicbrainz-toolbox';
 const mbtbUnconfirm = (recording, tracks) => mbtbEditAnnotation(`recording/${recording}`, old => {
@@ -30256,7 +30260,8 @@ const mbtbTicks = (() => {
             if (!print || !recording) continue;
             // Without a user key nothing can be looked up yet: the button asks for it.
             const results = GM_getValue('acoustid-user-key', '') ? await mbtbAcoustidLookup(GM_getValue('acoustid-api-key', ''), print) : [];
-            if (results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
+            if (mbtbTooShort(print)
+                || results.some(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))) continue;
             const other = await mbtbNotConfirmedAudio(recording, print);
             if (other) held.push(`${tracks[i].title} (${other})`);
             else missing.push({ ...print, recording, title: tracks[i].title });
@@ -30533,10 +30538,12 @@ const mbtbTicks = (() => {
                         tool.apply.say(`Creating “${group.source.title}”…`);
                         group.gid ||= await createRecording(group.source, group.print);
                         tool.apply.say(`Adding the AcoustID of “${group.source.title}”…`);
-                        const item = { duration: group.print.duration, fingerprint: group.print.fingerprint, recording: group.gid };
-                        const answer = await send({ client: key, user, format: 'json', 'duration.0': item.duration,
-                            'fingerprint.0': item.fingerprint, 'mbid.0': item.recording });
-                        await mbtbSubmittedTracks(key, answer, [item]);
+                        if (!mbtbTooShort(group.print)) {
+                            const item = { duration: group.print.duration, fingerprint: group.print.fingerprint, recording: group.gid };
+                            const answer = await send({ client: key, user, format: 'json', 'duration.0': item.duration,
+                                'fingerprint.0': item.fingerprint, 'mbid.0': item.recording });
+                            await mbtbSubmittedTracks(key, answer, [item]);
+                        }
                         group.sent = true;
                         created++;
                     } catch (error) {
@@ -30681,9 +30688,9 @@ const mbtbTicks = (() => {
             // The AcoustID that already links this file to the recording.
             const own = results.filter(result => result.score >= 0.8 && result.recordings?.some(item => item.id === recording))
                 .sort((a, b) => b.score - a.score)[0];
-            const item = { print, recording, track: own?.id, known: Boolean(own) };
+            const item = { print, recording, track: own?.id, known: Boolean(own), short: !own && mbtbTooShort(print), n };
             checked.push(item);
-            if (!own) missing.push({ ...print, recording, item });
+            if (!own && !item.short) missing.push({ ...print, recording, item });
         }
         // Every other AcoustID on these recordings against the file's audio.
         const linked = await mbtbPrints.tracksOf([...checked, ...conflicts].map(item => item.recording), say);
@@ -30712,7 +30719,8 @@ const mbtbTicks = (() => {
             item.wrong = item.wrong.filter(other => !confirmed(other) || other.bad);
             wrong += item.wrong.length;
             item.lines = [item.track, ...item.right].filter(track => !track || !annotation.includes(`${track} manually confirmed`));
-            if (!item.known) item.lines[0] = '';
+            if (item.short) item.lines.shift();
+            else if (!item.known) item.lines[0] = '';
         }
         // A track on the wrong recording shows its numbers too; nothing to tick.
         for (const conflict of conflicts) {
@@ -30724,7 +30732,9 @@ const mbtbTicks = (() => {
         const others = checked.flatMap(item => item.wrong.map(other => other.pct < 75 || other.bad));
         const different = others.filter(Boolean).length, partly = others.length - different;
         const idle = !missing.length && !different && !conflicts.length && !checked.some(item => item.lines.length);
-        const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length} of ${matched} already on AcoustID.`,
+        const short = checked.filter(item => item.short).map(item => item.n + 1);
+        const summary = [missing.length ? `${missing.length} of ${matched} to submit.` : `${checked.length - short.length} of ${matched} already on AcoustID.`,
+            short.length ? `Too short for AcoustID: track ${short.join(', ')}.` : '',
             different ? `${different} other AcoustID${different === 1 ? ' is' : 's are'} different audio (ticked).` : '',
             partly ? `${partly} differ partly or in length (not ticked).` : '',
             conflicts.length ? `Wrong recording: track ${conflicts.map(entry => entry.n + 1).join(', ')}.` : '',
